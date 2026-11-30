@@ -496,11 +496,11 @@ object ReportDocumentGenerator {
         // 1. Задачи для ПЛАНА РАБОТ:
         // Включаются задачи, назначенные или уже перенесённые на выбранную дату/период плана (planStartDay..planEndDay),
         // а если план формируется на следующий день после базового (planStartDay == currentEpochDay + 1L) —
-        // также незавершённые переходящие задачи за currentEpochDay (и все перенесённые незавершённые задачи).
+        // также все активные незавершённые задачи со сроком <= currentEpochDay (переходящие в план работ).
         val planTasks = roleScopedTasks.filter { task ->
             val inPlanRange = task.dueDateEpochDay in planStartDay..planEndDay
             val isCarryoverFromBaseDay = (planStartDay == currentEpochDay + 1L) &&
-                (task.dueDateEpochDay == currentEpochDay || (task.carryoverCount > 0L && task.dueDateEpochDay <= currentEpochDay)) &&
+                task.dueDateEpochDay <= currentEpochDay &&
                 !task.taskStatus.isTerminalOrDone &&
                 (task.taskStatus.isEligibleForCarryover || !task.isVolumeCompleted100Percent())
             inPlanRange || isCarryoverFromBaseDay
@@ -508,14 +508,19 @@ object ReportDocumentGenerator {
 
         // 2. Задачи для ОТЧЁТА (ФАКТ):
         // Включаются задачи со сроком в выбранном периоде (reportStartDay..reportEndDay),
-        // а также перенесённые задания (carryoverCount > 0), которые были назначены на этот период
-        // или перенесены через него на следующий день.
+        // перенесённые задания (carryoverCount > 0), которые были назначены на этот период или перенесены через него,
+        // а при формировании отчёта на текущий день (reportEndDay >= currentEpochDay) —
+        // также все находящиеся в работе (незавершённые) задачи со сроком <= reportEndDay.
+        val includeActiveCarryoversForToday = reportEndDay >= currentEpochDay
         val tasksInReportPeriod = roleScopedTasks.filter { task ->
             val inDueDateRange = task.dueDateEpochDay in reportStartDay..reportEndDay
             val carriedOverThroughPeriod = task.carryoverCount > 0L &&
                 task.originalDueDateEpochDay in 1L..reportEndDay &&
                 task.dueDateEpochDay >= reportStartDay
-            inDueDateRange || carriedOverThroughPeriod
+            val activeUncompletedUpToToday = includeActiveCarryoversForToday &&
+                task.dueDateEpochDay <= reportEndDay &&
+                !task.taskStatus.isTerminalOrDone
+            inDueDateRange || carriedOverThroughPeriod || activeUncompletedUpToToday
         }
         val hasExplicitDateFilter = startEpochDay != null || endEpochDay != null || contentScope != null
         val factTasks = when (reportType) {
@@ -1487,6 +1492,13 @@ object ReportDocumentGenerator {
 
             val isCarryoverFromToday = sectionKind == ReportSectionKind.NEXT_DAY_PLAN &&
                 (task.dueDateEpochDay <= currentEpochDay || task.carryoverCount > 0L)
+            val isImplicitlyCarriedFromPast = !task.taskStatus.isTerminalOrDone &&
+                task.dueDateEpochDay < reportStartDay
+            val effectiveCarryoverCount = when {
+                task.carryoverCount > 0L -> task.carryoverCount
+                isImplicitlyCarriedFromPast -> (reportEndDay - task.dueDateEpochDay).coerceAtLeast(1L)
+                else -> 0L
+            }
             val origDayFormatted = formatEpochDay(
                 task.originalDueDateEpochDay.takeIf { it > 0L } ?: task.dueDateEpochDay
             )
@@ -1497,7 +1509,7 @@ object ReportDocumentGenerator {
             }
 
             val carryoverText = when {
-                task.carryoverCount > 0L -> "Перенос ×${task.carryoverCount} (с $origDayFormatted)"
+                effectiveCarryoverCount > 0L -> "Перенос ×$effectiveCarryoverCount (с $origDayFormatted)"
                 isCarryoverFromToday -> "Перенос остатка с ${formatEpochDay(task.dueDateEpochDay)}"
                 sectionKind == ReportSectionKind.NEXT_DAY_PLAN -> "Новое плановое задание"
                 else -> "В срок"
@@ -1539,7 +1551,7 @@ object ReportDocumentGenerator {
                 else -> task.taskStatus.titleRu
             }
 
-            val effectiveDeadlineDay = if (isCarriedBeyondReportPeriod) {
+            val effectiveDeadlineDay = if (isCarriedBeyondReportPeriod || (sectionKind == ReportSectionKind.DAILY_FACT_REPORT && isImplicitlyCarriedFromPast)) {
                 reportEndDay
             } else {
                 task.dueDateEpochDay

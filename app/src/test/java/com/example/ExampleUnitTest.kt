@@ -1543,7 +1543,7 @@ class ExampleUnitTest {
             assigneeName = worker.shortName,
             groupId = worker.groupId,
             groupName = worker.groupName,
-            status = TaskStatus.REJECTED.code,
+            status = TaskStatus.CANCELLED.code,
             dueDateEpochDay = today - 2L,
             photoItems = listOf(makePhoto("ph_14_1", "Фото 14.11 #1"))
         )
@@ -2205,5 +2205,21 @@ class ExampleUnitTest {
             contentScope = com.example.domain.reporting.ReportContentScope.REPORT_ONLY
         )
         assertEquals(1, overduePreview.sheets.single().sections.single().rows.size)
+
+        // 3. Even if an active task from an earlier day has not yet had carryoverCount incremented,
+        // it still appears in today's report (Block 1) and tomorrow's plan (Block 2)
+        val rawUncarriedPreview = ReportDocumentGenerator.buildPreview(
+            actor = head,
+            template = combinedTpl,
+            allTasks = listOf(assignedYesterday),
+            currentEpochDay = today,
+            startEpochDay = today,
+            endEpochDay = today,
+            contentScope = com.example.domain.reporting.ReportContentScope.COMBINED_REPORT_AND_PLAN
+        )
+        assertEquals(1, rawUncarriedPreview.sheets.single().sections[0].rows.size)
+        assertTrue(rawUncarriedPreview.sheets.single().sections[0].rows.single().carryoverInfo.contains("Перенос ×1"))
+        assertEquals(1, rawUncarriedPreview.sheets.single().sections[1].rows.size)
+        assertEquals("ПЕРЕНОС В ПЛАН", rawUncarriedPreview.sheets.single().sections[1].rows.single().rowTypeBadge)
     }
 }

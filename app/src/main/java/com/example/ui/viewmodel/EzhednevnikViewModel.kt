@@ -672,7 +672,7 @@ class EzhednevnikViewModel(
         )
     }.stateIn(
         scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        started = SharingStarted.Eagerly,
         initialValue = UiState.Success(_localTasks.value)
     )
 
@@ -783,6 +783,7 @@ class EzhednevnikViewModel(
         }
         initializeUserAndRoleStatus()
         processAutomaticMidnightCarryover()
+        observeFirestoreCarryoverTasks()
         observeMemberRoleUpdates()
         observeRpgWorkspaceUpdates()
         observeTaskReportNotifications()
@@ -3992,6 +3993,68 @@ class EzhednevnikViewModel(
         }
     }
 
+    private fun observeFirestoreCarryoverTasks() {
+        viewModelScope.launch {
+            combine(
+                firestoreTasksFlow,
+                _deletedTaskIds,
+                _currentEpochDay
+            ) { remoteTasks, deletedIds, todayEpochDay ->
+                Triple(remoteTasks, deletedIds, todayEpochDay)
+            }.collect { (remoteTasks, deletedIds, todayEpochDay) ->
+                if (remoteTasks.isEmpty()) return@collect
+                val currentLocalMap = _localTasks.value.associateBy { it.id }.toMutableMap()
+                val movedTasksList = mutableListOf<TaskDocument>()
+                var localChanged = false
+
+                remoteTasks.forEach { rawRemote ->
+                    val remote = sanitizeTaskLocationAndSubdivision(rawRemote)
+                    if (remote.id.isNotBlank() &&
+                        !CorporateSeedData.isLegacyFakeSeedTaskId(remote.id) &&
+                        remote.id !in deletedIds
+                    ) {
+                        val existingLocal = currentLocalMap[remote.id]
+                        val merged = if (existingLocal == null) {
+                            remote
+                        } else {
+                            sanitizeTaskLocationAndSubdivision(mergeTaskRevisions(remote, existingLocal))
+                        }
+                        if (merged.shouldAutoCarryOverToToday(todayEpochDay)) {
+                            val moved = merged.carryOverToDay(
+                                targetEpochDay = todayEpochDay,
+                                timestampText = nowText(),
+                                actorName = "Автоперенос 23:59"
+                            )
+                            currentLocalMap[moved.id] = moved
+                            markTaskPendingCloudSync(moved.id)
+                            movedTasksList.add(moved)
+                            localChanged = true
+                        } else if (existingLocal == null) {
+                            currentLocalMap[merged.id] = merged
+                            localChanged = true
+                        }
+                    }
+                }
+
+                if (localChanged) {
+                    persistTasksLocally(currentLocalMap.values.toList())
+                }
+                if (movedTasksList.isNotEmpty() && isCloudAuthenticated) {
+                    val actor = activeEmployee.value
+                    val res = repository.runEndOfDayCarryover(
+                        actor = actor,
+                        tasks = movedTasksList,
+                        currentEpochDay = todayEpochDay - 1L,
+                        targetEpochDay = todayEpochDay
+                    )
+                    if (res.isSuccess) {
+                        movedTasksList.forEach { clearTaskPendingCloudSync(it.id) }
+                    }
+                }
+            }
+        }
+    }
+
     /**
      * Автоматический перенос после 23:59:
      * проверяет наступление нового календарного дня и автоматически переносит на текущий день
@@ -4009,19 +4072,10 @@ class EzhednevnikViewModel(
         }
         val targetToday = _currentEpochDay.value
         val currentLocal = _localTasks.value
-        val stateTasks = (tasksState.value as? UiState.Success)?.data ?: emptyList()
-        val combinedMap = LinkedHashMap<String, TaskDocument>()
-        stateTasks.forEach { if (it.id.isNotBlank()) combinedMap[it.id] = it }
-        currentLocal.forEach { local ->
-            if (local.id.isNotBlank()) {
-                val existing = combinedMap[local.id]
-                combinedMap[local.id] = if (existing != null) mergeTaskRevisions(existing, local) else local
-            }
-        }
-        if (combinedMap.isEmpty()) return
+        if (currentLocal.isEmpty()) return
 
         val movedTasksList = mutableListOf<TaskDocument>()
-        val updatedList = combinedMap.values.map { t ->
+        val updatedList = currentLocal.map { t ->
             if (t.shouldAutoCarryOverToToday(targetToday)) {
                 val moved = t.carryOverToDay(
                     targetEpochDay = targetToday,

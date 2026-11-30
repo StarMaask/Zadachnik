@@ -494,23 +494,28 @@ object ReportDocumentGenerator {
         }
 
         // 1. Задачи для ПЛАНА РАБОТ:
-        // Включаются задачи, назначенные на выбранную дату/период плана (planStartDay..planEndDay),
+        // Включаются задачи, назначенные или уже перенесённые на выбранную дату/период плана (planStartDay..planEndDay),
         // а если план формируется на следующий день после базового (planStartDay == currentEpochDay + 1L) —
-        // также незавершённые переходящие задачи за currentEpochDay.
+        // также незавершённые переходящие задачи за currentEpochDay (и все перенесённые незавершённые задачи).
         val planTasks = roleScopedTasks.filter { task ->
             val inPlanRange = task.dueDateEpochDay in planStartDay..planEndDay
             val isCarryoverFromBaseDay = (planStartDay == currentEpochDay + 1L) &&
-                task.dueDateEpochDay == currentEpochDay &&
+                (task.dueDateEpochDay == currentEpochDay || (task.carryoverCount > 0L && task.dueDateEpochDay <= currentEpochDay)) &&
                 !task.taskStatus.isTerminalOrDone &&
                 (task.taskStatus.isEligibleForCarryover || !task.isVolumeCompleted100Percent())
             inPlanRange || isCarryoverFromBaseDay
         }
 
         // 2. Задачи для ОТЧЁТА (ФАКТ):
-        // Строго фильтруются по выбранному дню или периоду (reportStartDay..reportEndDay),
-        // чтобы в отчёт за 17.11.2026 никогда не попадали старые задачи за 13.11, 14.11, 15.11, 16.11.
-        val tasksInReportPeriod = roleScopedTasks.filter {
-            it.dueDateEpochDay in reportStartDay..reportEndDay
+        // Включаются задачи со сроком в выбранном периоде (reportStartDay..reportEndDay),
+        // а также перенесённые задания (carryoverCount > 0), которые были назначены на этот период
+        // или перенесены через него на следующий день.
+        val tasksInReportPeriod = roleScopedTasks.filter { task ->
+            val inDueDateRange = task.dueDateEpochDay in reportStartDay..reportEndDay
+            val carriedOverThroughPeriod = task.carryoverCount > 0L &&
+                task.originalDueDateEpochDay in 1L..reportEndDay &&
+                task.dueDateEpochDay >= reportStartDay
+            inDueDateRange || carriedOverThroughPeriod
         }
         val hasExplicitDateFilter = startEpochDay != null || endEpochDay != null || contentScope != null
         val factTasks = when (reportType) {
@@ -524,7 +529,15 @@ object ReportDocumentGenerator {
                 base.filter { it.requiresPhotoReport || it.photoItems.isNotEmpty() }
             }
             ReportType.OVERDUE_CARRYOVER -> {
-                val base = if (hasExplicitDateFilter) tasksInReportPeriod else roleScopedTasks
+                val base = if (hasExplicitDateFilter) {
+                    (tasksInReportPeriod + roleScopedTasks.filter {
+                        it.carryoverCount > 0L &&
+                            it.originalDueDateEpochDay <= reportEndDay &&
+                            it.dueDateEpochDay >= reportStartDay
+                    }).distinctBy { it.id }
+                } else {
+                    roleScopedTasks
+                }
                 base.filter {
                     it.carryoverCount > 0L ||
                         it.taskStatus == TaskStatus.OVERDUE ||
@@ -1415,8 +1428,8 @@ object ReportDocumentGenerator {
                 val statusCmp = taskStatusSecondaryRank(a).compareTo(taskStatusSecondaryRank(b))
                 if (statusCmp != 0) return@Comparator statusCmp
             } else {
-                val aCarry = if (a.dueDateEpochDay <= currentEpochDay) 1 else 0
-                val bCarry = if (b.dueDateEpochDay <= currentEpochDay) 1 else 0
+                val aCarry = if (a.dueDateEpochDay <= currentEpochDay || a.carryoverCount > 0L) 1 else 0
+                val bCarry = if (b.dueDateEpochDay <= currentEpochDay || b.carryoverCount > 0L) 1 else 0
                 val carryCmp = aCarry.compareTo(bCarry)
                 if (carryCmp != 0) return@Comparator carryCmp
             }
@@ -1440,6 +1453,7 @@ object ReportDocumentGenerator {
         val sorted = tasks.sortedWith(compareTasksForReportSection(sectionKind, currentEpochDay))
         return sorted.mapIndexed { idx, task ->
             val matchedEmployee = allEmployees.firstOrNull { task.isAssignedToEmployee(it) }
+            val resolvedAssigneeFio = task.resolveDisplayAssigneeName(allEmployees).ifBlank { task.assigneeName }
             val resolvedSubdivision = com.example.data.seed.CorporateSeedData.sanitizeSubdivisionName(
                 raw = matchedEmployee?.groupName?.ifBlank { task.groupName } ?: task.groupName,
                 fallbackSubdivision = actor?.groupName ?: com.example.data.seed.CorporateSeedData.DEFAULT_SUBDIVISION_NAME
@@ -1471,7 +1485,11 @@ object ReportDocumentGenerator {
                 "$relevantPhotoCount (не обяз.)"
             }
 
-            val isCarryoverFromToday = sectionKind == ReportSectionKind.NEXT_DAY_PLAN && task.dueDateEpochDay <= currentEpochDay
+            val isCarryoverFromToday = sectionKind == ReportSectionKind.NEXT_DAY_PLAN &&
+                (task.dueDateEpochDay <= currentEpochDay || task.carryoverCount > 0L)
+            val origDayFormatted = formatEpochDay(
+                task.originalDueDateEpochDay.takeIf { it > 0L } ?: task.dueDateEpochDay
+            )
             val rowBadge = when {
                 sectionKind == ReportSectionKind.DAILY_FACT_REPORT -> "ОТЧЁТ (ФАКТ)"
                 isCarryoverFromToday -> "ПЕРЕНОС В ПЛАН"
@@ -1479,8 +1497,8 @@ object ReportDocumentGenerator {
             }
 
             val carryoverText = when {
+                task.carryoverCount > 0L -> "Перенос ×${task.carryoverCount} (с $origDayFormatted)"
                 isCarryoverFromToday -> "Перенос остатка с ${formatEpochDay(task.dueDateEpochDay)}"
-                task.carryoverCount > 0L -> "Перенос ×${task.carryoverCount} (с ${formatEpochDay(task.originalDueDateEpochDay)})"
                 sectionKind == ReportSectionKind.NEXT_DAY_PLAN -> "Новое плановое задание"
                 else -> "В срок"
             }
@@ -1509,11 +1527,22 @@ object ReportDocumentGenerator {
             }
 
             val checklistDetails = task.formatChecklistBreakdownForReport()
+            val isCarriedBeyondReportPeriod = sectionKind == ReportSectionKind.DAILY_FACT_REPORT &&
+                task.carryoverCount > 0L &&
+                task.dueDateEpochDay > reportEndDay &&
+                !task.taskStatus.isTerminalOrDone
             val statusWithPct = when {
                 sectionKind == ReportSectionKind.NEXT_DAY_PLAN && isCarryoverFromToday -> "Переходящая ($pct%)"
                 sectionKind == ReportSectionKind.NEXT_DAY_PLAN -> "Запланировано (${formatEpochDay(task.dueDateEpochDay)})"
+                isCarriedBeyondReportPeriod -> "${task.taskStatus.titleRu} • Перенос на ${formatEpochDay(task.dueDateEpochDay)} ($pct%)"
                 task.hasVolumeTracking() && pct < 100 && task.taskStatus != TaskStatus.APPROVED -> "${task.taskStatus.titleRu} ($pct%)"
                 else -> task.taskStatus.titleRu
+            }
+
+            val effectiveDeadlineDay = if (isCarriedBeyondReportPeriod) {
+                reportEndDay
+            } else {
+                task.dueDateEpochDay
             }
 
             val standardRowOrgMeta = listOfNotNull(
@@ -1534,7 +1563,7 @@ object ReportDocumentGenerator {
                 index = idx + 1,
                 sectionKind = sectionKind,
                 rowTypeBadge = rowBadge,
-                assigneeFio = task.assigneeName,
+                assigneeFio = resolvedAssigneeFio,
                 groupName = resolvedSubdivision,
                 taskTitle = task.title,
                 volumeInfo = volumeSummary,
@@ -1544,7 +1573,7 @@ object ReportDocumentGenerator {
                 completionPercent = pct,
                 priorityLabel = task.taskPriority.titleRu,
                 statusLabel = statusWithPct,
-                deadlineLabel = "${formatEpochDay(task.dueDateEpochDay)} ${task.deadlineTime}",
+                deadlineLabel = "${formatEpochDay(effectiveDeadlineDay)} ${task.deadlineTime}",
                 photoInfo = photoText,
                 carryoverInfo = carryoverText,
                 commentSummary = note

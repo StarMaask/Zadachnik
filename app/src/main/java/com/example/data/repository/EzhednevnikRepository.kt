@@ -2163,44 +2163,29 @@ class EzhednevnikRepository(private val db: FirebaseFirestore) {
     suspend fun runEndOfDayCarryover(
         actor: CorporateEmployee,
         tasks: List<TaskDocument>,
-        currentEpochDay: Long
+        currentEpochDay: Long,
+        targetEpochDay: Long = currentEpochDay + 1L
     ): Result<Int> = runCatching {
         val uid = requireUserId()
         val eligibleTasks = tasks.filter { task ->
-            task.dueDateEpochDay <= currentEpochDay && task.taskStatus.isEligibleForCarryover
+            task.id.isNotBlank() && (
+                (task.dueDateEpochDay <= currentEpochDay && task.taskStatus.isEligibleForCarryover) ||
+                    (task.dueDateEpochDay == targetEpochDay && task.carryoverCount > 0L)
+                )
         }
         if (eligibleTasks.isEmpty()) return@runCatching 0
 
-        val nextEpochDay = currentEpochDay + 1L
-        val batch = db.batch()
         eligibleTasks.forEach { task ->
-            val newCarryoverCount = task.carryoverCount + 1L
-            val newHistory = (task.historyItems + StatusHistoryEntry(
-                timestampText = nowTimeText(),
-                actorName = "Автоперенос смены",
-                statusCode = TaskStatus.IN_PROGRESS.code,
-                note = "Невыполненная задача перенесена на следующий день (перенос №$newCarryoverCount, исх. день: ${task.originalDueDateEpochDay})"
-            ).encode()).takeLast(50)
-
-            val docRef = db.collection("tasks").document(task.id)
-            batch.update(
-                docRef,
-                mapOf(
-                    "dueDateEpochDay" to nextEpochDay,
-                    "carryoverCount" to newCarryoverCount,
-                    "historyItems" to newHistory,
-                    "updatedAt" to FieldValue.serverTimestamp()
+            val carriedTask = if (task.dueDateEpochDay < targetEpochDay) {
+                task.carryOverToDay(
+                    targetEpochDay = targetEpochDay,
+                    timestampText = nowTimeText(),
+                    actorName = "Автоперенос смены"
                 )
-            )
-        }
-
-        try {
-            batch.commit().await()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.WRITE, "tasks_carryover")
-            throw e
+            } else {
+                if (task.revisionTimestamp > 0L) task else task.withUpdatedRevision()
+            }
+            upsertTaskInFirestore(carriedTask).getOrThrow()
         }
 
         appendAuditLog(

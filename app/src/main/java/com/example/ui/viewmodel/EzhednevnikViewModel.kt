@@ -346,10 +346,19 @@ class EzhednevnikViewModel(
                 .map { task ->
                     val cleanSubtasks = task.decodedSubtasks()
                     val cleanEncoded = cleanSubtasks.map { it.encode() }
-                    val normalizedDateTask = if (task.dueDateEpochDay == 20768L && todayReal > 20768L) {
+                    val baseDateTask = if (task.dueDateEpochDay == 20768L && todayReal > 20768L) {
                         task.copy(dueDateEpochDay = todayReal, originalDueDateEpochDay = todayReal)
                     } else {
                         task
+                    }
+                    val normalizedDateTask = if (baseDateTask.shouldAutoCarryOverToToday(todayReal)) {
+                        baseDateTask.carryOverToDay(
+                            targetEpochDay = todayReal,
+                            timestampText = SimpleDateFormat("dd.MM HH:mm", Locale.forLanguageTag("ru")).format(Date()),
+                            actorName = "Автоперенос 23:59"
+                        )
+                    } else {
+                        baseDateTask
                     }
                     if (cleanEncoded != normalizedDateTask.subtaskItems) {
                         val newT = if (cleanSubtasks.isNotEmpty()) cleanSubtasks.sumOf { it.effectiveTargetVolume } else normalizedDateTask.effectiveTargetVolume
@@ -602,12 +611,14 @@ class EzhednevnikViewModel(
         }
     }
 
-    // Локальные задачи и изменения объединяются поверх Firestore и фильтруют удалённые/демо задачи
+    // Локальные задачи и изменения объединяются поверх Firestore и фильтруют удалённые/демо задачи,
+    // а также автоматически переносят на текущий день все работы, по которым не отчитались до 23:59.
     val tasksState: StateFlow<UiState<List<TaskDocument>>> = combine(
         firestoreTasksFlow,
         _localTasks,
-        _deletedTaskIds
-    ) { remoteTasks, localTasks, deletedIds ->
+        _deletedTaskIds,
+        _currentEpochDay
+    ) { remoteTasks, localTasks, deletedIds, todayEpochDay ->
         val mergedMap = LinkedHashMap<String, TaskDocument>()
         remoteTasks.forEach { rawTask ->
             val task = sanitizeTaskLocationAndSubdivision(rawTask)
@@ -635,8 +646,25 @@ class EzhednevnikViewModel(
                 }
             }
         }
+        val normalizedTasks = mergedMap.values.map { task ->
+            if (task.shouldAutoCarryOverToToday(todayEpochDay)) {
+                val shift = (todayEpochDay - task.dueDateEpochDay).coerceAtLeast(1L)
+                val origDay = if (task.originalDueDateEpochDay > 0L) {
+                    minOf(task.originalDueDateEpochDay, task.dueDateEpochDay)
+                } else {
+                    task.dueDateEpochDay
+                }
+                task.copy(
+                    dueDateEpochDay = todayEpochDay,
+                    originalDueDateEpochDay = origDay,
+                    carryoverCount = task.carryoverCount + shift
+                )
+            } else {
+                task
+            }
+        }
         UiState.Success(
-            mergedMap.values.sortedWith(
+            normalizedTasks.sortedWith(
                 compareBy<TaskDocument> { it.taskStatus.isTerminalOrDone }
                     .thenBy { it.dueDateEpochDay }
                     .thenByDescending { it.taskPriority.weight }
@@ -754,6 +782,7 @@ class EzhednevnikViewModel(
         } catch (_: Exception) {
         }
         initializeUserAndRoleStatus()
+        processAutomaticMidnightCarryover()
         observeMemberRoleUpdates()
         observeRpgWorkspaceUpdates()
         observeTaskReportNotifications()
@@ -785,6 +814,7 @@ class EzhednevnikViewModel(
         viewModelScope.launch {
             // Первичная подгрузка очереди заявок и фотоотчётов из Firestore при старте
             delay(1200L)
+            processAutomaticMidnightCarryover()
             if (isCloudAuthenticated) {
                 syncSiteMembersFromCloudSilently()
                 syncTasksAndPhotosWithCloudSilently()
@@ -793,6 +823,7 @@ class EzhednevnikViewModel(
             while (isActive) {
                 delay(12_000L)
                 _isCloudSyncActive.value = isCloudAuthenticated
+                processAutomaticMidnightCarryover()
                 if (isCloudAuthenticated) {
                     syncSiteMembersFromCloudSilently()
                     syncTasksAndPhotosWithCloudSilently()
@@ -935,11 +966,13 @@ class EzhednevnikViewModel(
         }
         val remoteHasB64 = remoteTask.photoItems.any { PhotoCaptureUtils.hasInlineBase64(it) }
         val localHasB64 = localTask.photoItems.any { PhotoCaptureUtils.hasInlineBase64(it) }
-        val remoteWeight = remoteTask.historyItems.size * 10 +
+        val remoteWeight = remoteTask.carryoverCount.toInt() * 15 +
+            remoteTask.historyItems.size * 10 +
             remoteTask.photoItems.size * 5 +
             remoteTask.commentItems.size * 2 +
             (if (remoteHasB64) 4 else 0)
-        val localWeight = localTask.historyItems.size * 10 +
+        val localWeight = localTask.carryoverCount.toInt() * 15 +
+            localTask.historyItems.size * 10 +
             localTask.photoItems.size * 5 +
             localTask.commentItems.size * 2 +
             (if (localHasB64) 4 else 0)
@@ -1140,8 +1173,20 @@ class EzhednevnikViewModel(
             ) {
                 val existingLocal = currentLocalMap[remote.id]
                 val merged = if (existingLocal == null) remote else mergeTaskRevisions(remote, existingLocal)
-                if (existingLocal != merged) {
-                    currentLocalMap[remote.id] = merged
+                val todayReal = CorporateSeedData.currentDeviceEpochDay()
+                val normalized = if (merged.shouldAutoCarryOverToToday(todayReal)) {
+                    val carried = merged.carryOverToDay(
+                        targetEpochDay = todayReal,
+                        timestampText = nowText(),
+                        actorName = "Автоперенос 23:59"
+                    )
+                    markTaskPendingCloudSync(carried.id)
+                    carried
+                } else {
+                    merged
+                }
+                if (existingLocal != normalized) {
+                    currentLocalMap[remote.id] = normalized
                     localChanged = true
                 }
             }
@@ -3947,6 +3992,76 @@ class EzhednevnikViewModel(
         }
     }
 
+    /**
+     * Автоматический перенос после 23:59:
+     * проверяет наступление нового календарного дня и автоматически переносит на текущий день
+     * все назначенные задачи, по которым не отчитались до 23:59 (срок < todayEpochDay и статус
+     * NEW, IN_PROGRESS, REJECTED или OVERDUE).
+     */
+    private fun processAutomaticMidnightCarryover() {
+        val realToday = CorporateSeedData.currentDeviceEpochDay()
+        val previousCurrentDay = _currentEpochDay.value
+        if (realToday > previousCurrentDay) {
+            _currentEpochDay.value = realToday
+            if (_selectedCalendarEpochDay.value == previousCurrentDay) {
+                _selectedCalendarEpochDay.value = realToday
+            }
+        }
+        val targetToday = _currentEpochDay.value
+        val currentLocal = _localTasks.value
+        val stateTasks = (tasksState.value as? UiState.Success)?.data ?: emptyList()
+        val combinedMap = LinkedHashMap<String, TaskDocument>()
+        stateTasks.forEach { if (it.id.isNotBlank()) combinedMap[it.id] = it }
+        currentLocal.forEach { local ->
+            if (local.id.isNotBlank()) {
+                val existing = combinedMap[local.id]
+                combinedMap[local.id] = if (existing != null) mergeTaskRevisions(existing, local) else local
+            }
+        }
+        if (combinedMap.isEmpty()) return
+
+        val movedTasksList = mutableListOf<TaskDocument>()
+        val updatedList = combinedMap.values.map { t ->
+            if (t.shouldAutoCarryOverToToday(targetToday)) {
+                val moved = t.carryOverToDay(
+                    targetEpochDay = targetToday,
+                    timestampText = nowText(),
+                    actorName = "Автоперенос 23:59"
+                )
+                markTaskPendingCloudSync(moved.id)
+                movedTasksList.add(moved)
+                moved
+            } else {
+                t
+            }
+        }
+
+        if (movedTasksList.isNotEmpty()) {
+            persistTasksLocally(updatedList)
+            val nextRpg = RpgProgressionEngine.processCarryoverPenalties(
+                state = _rpgState.value,
+                movedTasks = movedTasksList,
+                employees = availableEmployees.value,
+                currentEpochDay = targetToday - 1L
+            )
+            persistRpgState(nextRpg)
+            viewModelScope.launch {
+                if (isCloudAuthenticated) {
+                    val actor = activeEmployee.value
+                    val res = repository.runEndOfDayCarryover(
+                        actor = actor,
+                        tasks = movedTasksList,
+                        currentEpochDay = targetToday - 1L,
+                        targetEpochDay = targetToday
+                    )
+                    if (res.isSuccess) {
+                        movedTasksList.forEach { clearTaskPendingCloudSync(it.id) }
+                    }
+                }
+            }
+        }
+    }
+
     fun triggerEndOfDayCarryover() {
         viewModelScope.launch {
             val actor = activeEmployee.value
@@ -3958,16 +4073,12 @@ class EzhednevnikViewModel(
             val updatedList = allTasks.map { t ->
                 if (t.dueDateEpochDay <= day && t.taskStatus.isEligibleForCarryover) {
                     movedCount++
-                    val moved = t.copy(
-                        dueDateEpochDay = nextDay,
-                        carryoverCount = t.carryoverCount + 1L,
-                        historyItems = t.historyItems + StatusHistoryEntry(
-                            nowText(),
-                            "Автоперенос",
-                            t.status,
-                            "Перенесено на следующий день (выполнено ${t.completionPercent()}%, перенос №${t.carryoverCount + 1L})"
-                        ).encode()
+                    val moved = t.carryOverToDay(
+                        targetEpochDay = nextDay,
+                        timestampText = nowText(),
+                        actorName = "Автоперенос"
                     )
+                    markTaskPendingCloudSync(moved.id)
                     movedTasksList.add(moved)
                     moved
                 } else {
@@ -3984,11 +4095,19 @@ class EzhednevnikViewModel(
                 )
                 persistRpgState(nextRpg)
             }
-            if (isCloudAuthenticated) {
-                repository.runEndOfDayCarryover(actor, allTasks, day)
+            if (isCloudAuthenticated && movedTasksList.isNotEmpty()) {
+                val res = repository.runEndOfDayCarryover(
+                    actor = actor,
+                    tasks = movedTasksList,
+                    currentEpochDay = day,
+                    targetEpochDay = nextDay
+                )
+                if (res.isSuccess) {
+                    movedTasksList.forEach { clearTaskPendingCloudSync(it.id) }
+                }
             }
             _bannerMessage.value = if (movedCount > 0) {
-                "Перенесено на завтра невыполненных задач: $movedCount"
+                "Перенесено на следующий день невыполненных задач: $movedCount"
             } else {
                 "Нет активных невыполненных задач для переноса"
             }
@@ -4118,6 +4237,7 @@ class EzhednevnikViewModel(
         contentScope: com.example.domain.reporting.ReportContentScope? = null
     ) {
         viewModelScope.launch {
+            processAutomaticMidnightCarryover()
             val todayReal = CorporateSeedData.currentDeviceEpochDay()
             if (_currentEpochDay.value != todayReal) {
                 _currentEpochDay.value = todayReal

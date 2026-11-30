@@ -2108,7 +2108,102 @@ class ExampleUnitTest {
         assertTrue(plcSkill.titleForService(com.example.domain.rpg.ServiceSpecialization.OGM).contains("МНА"))
         assertTrue(plcSkill.titleForService(com.example.domain.rpg.ServiceSpecialization.OEN).contains("МН"))
     }
+
+    @Test
+    fun `unreported assigned tasks carry over after 23_59 and appear in fact, plan, and carryover reports`() {
+        val yesterday = LocalDate.of(2026, 11, 29).toEpochDay()
+        val today = yesterday + 1L
+        val tomorrow = today + 1L
+        val head = CorporateSeedData.findEmployee("emp_head_1")
+        val worker = CorporateSeedData.findEmployee("emp_worker_1")
+
+        // Assigned task (NEW) not reported by 23:59 yesterday
+        val assignedYesterday = TaskDocument(
+            id = "t_carry_assigned",
+            title = "Проверка датчиков давления на МПВ",
+            creatorId = head.id,
+            creatorName = head.shortName,
+            assigneeId = worker.id,
+            assigneeName = worker.shortName,
+            groupId = worker.groupId,
+            groupName = worker.groupName,
+            status = TaskStatus.NEW.code,
+            dueDateEpochDay = yesterday,
+            originalDueDateEpochDay = yesterday,
+            carryoverCount = 0L
+        ).withUpdatedVolume(10.0, 3.0, "шт")
+
+        assertTrue(assignedYesterday.shouldAutoCarryOverToToday(today))
+        val carriedToToday = assignedYesterday.carryOverToDay(
+            targetEpochDay = today,
+            timestampText = "30.11 00:01"
+        )
+        assertEquals(today, carriedToToday.dueDateEpochDay)
+        assertEquals(yesterday, carriedToToday.originalDueDateEpochDay)
+        assertEquals(1L, carriedToToday.carryoverCount)
+        assertTrue(carriedToToday.revisionTimestamp > 0L)
+
+        // Task carried over from today to tomorrow via end-of-day carryover
+        val carriedToTomorrow = carriedToToday.carryOverToDay(
+            targetEpochDay = tomorrow,
+            timestampText = "30.11 23:59"
+        )
+        assertEquals(tomorrow, carriedToTomorrow.dueDateEpochDay)
+        assertEquals(yesterday, carriedToTomorrow.originalDueDateEpochDay)
+        assertEquals(2L, carriedToTomorrow.carryoverCount)
+
+        // 1. Carried-over task to today appears in Today's Daily Report and Tomorrow's Plan
+        val combinedTpl = ReportTemplateDocument(
+            id = "tpl_combined_carry",
+            name = "Отчет за текущий день и план работ на следующий день",
+            reportType = ReportType.COMBINED_DAILY_AND_PLAN.code,
+            sheetLayout = SheetLayout.SINGLE_SHEET.code,
+            exportFormat = ExportFormat.PDF.code
+        )
+        val todayPreview = ReportDocumentGenerator.buildPreview(
+            actor = head,
+            template = combinedTpl,
+            allTasks = listOf(carriedToToday),
+            currentEpochDay = today,
+            startEpochDay = today,
+            endEpochDay = today,
+            contentScope = com.example.domain.reporting.ReportContentScope.COMBINED_REPORT_AND_PLAN
+        )
+        val factRows = todayPreview.sheets.single().sections[0].rows
+        val planRows = todayPreview.sheets.single().sections[1].rows
+        assertEquals(1, factRows.size)
+        assertTrue(factRows.single().carryoverInfo.contains("Перенос ×1"))
+        assertEquals(1, planRows.size)
+        assertEquals("ПЕРЕНОС В ПЛАН", planRows.single().rowTypeBadge)
+        assertTrue(planRows.single().planVolumeLabel.contains("Остаток: 7 из 10 шт"))
+
+        // 2. Even after task is carried over to tomorrow, it still appears in Today's Fact Report, Tomorrow's Plan, and Overdue/Carryover report
+        val afterCarryPreview = ReportDocumentGenerator.buildPreview(
+            actor = head,
+            template = combinedTpl,
+            allTasks = listOf(carriedToTomorrow),
+            currentEpochDay = today,
+            startEpochDay = today,
+            endEpochDay = today,
+            contentScope = com.example.domain.reporting.ReportContentScope.COMBINED_REPORT_AND_PLAN
+        )
+        assertEquals(1, afterCarryPreview.sheets.single().sections[0].rows.size)
+        assertEquals(1, afterCarryPreview.sheets.single().sections[1].rows.size)
+        assertEquals("ПЕРЕНОС В ПЛАН", afterCarryPreview.sheets.single().sections[1].rows.single().rowTypeBadge)
+
+        val overdueTpl = combinedTpl.copy(
+            id = "tpl_overdue_carry",
+            reportType = ReportType.OVERDUE_CARRYOVER.code
+        )
+        val overduePreview = ReportDocumentGenerator.buildPreview(
+            actor = head,
+            template = overdueTpl,
+            allTasks = listOf(carriedToTomorrow),
+            currentEpochDay = today,
+            startEpochDay = today,
+            endEpochDay = today,
+            contentScope = com.example.domain.reporting.ReportContentScope.REPORT_ONLY
+        )
+        assertEquals(1, overduePreview.sheets.single().sections.single().rows.size)
+    }
 }
-
-
-

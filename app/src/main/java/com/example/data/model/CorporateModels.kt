@@ -1415,6 +1415,49 @@ data class TaskDocument(
     fun canBeDeletedBy(employee: CorporateEmployee): Boolean {
         return employee.role == CorporateRole.ADMIN || isCreatedBy(employee)
     }
+
+    /**
+     * Проверяет, подлежит ли назначенная задача автоматическому переносу на следующий день после 23:59:
+     * все работы, по которым не отчитались до 23:59 назначенного дня (срок < todayEpochDay и статус
+     * NEW, IN_PROGRESS, REJECTED или OVERDUE), переносятся на текущий день.
+     */
+    fun shouldAutoCarryOverToToday(todayEpochDay: Long): Boolean {
+        return dueDateEpochDay < todayEpochDay && taskStatus.isEligibleForCarryover
+    }
+
+    /**
+     * Переносит невыполненную задачу на указанный день [targetEpochDay], увеличивая счётчик переносов,
+     * сохраняя исходную дату [originalDueDateEpochDay], добавляя запись в историю и обновляя ревизию.
+     */
+    fun carryOverToDay(
+        targetEpochDay: Long,
+        timestampText: String,
+        actorName: String = "Автоперенос 23:59"
+    ): TaskDocument {
+        if (targetEpochDay <= dueDateEpochDay) return this
+        val dayShift = (targetEpochDay - dueDateEpochDay).coerceAtLeast(1L)
+        val nextCarryoverCount = carryoverCount + dayShift
+        val preservedOriginalDay = if (originalDueDateEpochDay > 0L) {
+            minOf(originalDueDateEpochDay, dueDateEpochDay)
+        } else {
+            dueDateEpochDay
+        }
+        val pct = completionPercent()
+        val noteText = "Перенесено на следующий день после 23:59 (выполнено $pct%, перенос №$nextCarryoverCount)"
+        val updatedHistory = (historyItems + StatusHistoryEntry(
+            timestampText = timestampText,
+            actorName = actorName,
+            statusCode = status,
+            note = noteText
+        ).encode()).takeLast(50)
+
+        return copy(
+            dueDateEpochDay = targetEpochDay,
+            originalDueDateEpochDay = preservedOriginalDay,
+            carryoverCount = nextCarryoverCount,
+            historyItems = updatedHistory
+        ).withUpdatedRevision()
+    }
 }
 
 @IgnoreExtraProperties

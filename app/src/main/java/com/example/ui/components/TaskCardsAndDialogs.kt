@@ -6,6 +6,7 @@ import android.widget.Toast
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -101,6 +102,7 @@ import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -760,7 +762,10 @@ fun TaskDetailDialog(
     var showChecklistInfoTooltip by remember { mutableStateOf(false) }
     var showAddSubtaskComposer by remember { mutableStateOf(false) }
 
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetState = rememberModalBottomSheetState(
+        skipPartiallyExpanded = true,
+        confirmValueChange = { targetValue -> targetValue != SheetValue.Hidden }
+    )
     val softFieldBg = MaterialTheme.colorScheme.surfaceVariant.copy(
         alpha = if (tokens.isDark) 0.38f else 0.48f
     )
@@ -768,18 +773,25 @@ fun TaskDetailDialog(
         alpha = if (tokens.isDark) 0.24f else 0.34f
     )
 
+    val handleStepBackOrClose = {
+        when {
+            selectedPhotoForPreview != null -> selectedPhotoForPreview = null
+            showEditAssigneeSection -> showEditAssigneeSection = false
+            showAddSubtaskComposer -> showAddSubtaskComposer = false
+            showExtraSections -> showExtraSections = false
+            else -> onDismiss()
+        }
+    }
+
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = handleStepBackOrClose,
         sheetState = sheetState,
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
         containerColor = MaterialTheme.colorScheme.surface,
         tonalElevation = 2.dp,
-        dragHandle = {
-            BottomSheetDefaults.DragHandle(
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.28f)
-            )
-        }
+        dragHandle = null
     ) {
+        BackHandler(onBack = handleStepBackOrClose)
         BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
             val sheetMaxHeight = if (constraints.hasBoundedHeight) {
                 (maxHeight * 0.92f).coerceAtLeast(380.dp)

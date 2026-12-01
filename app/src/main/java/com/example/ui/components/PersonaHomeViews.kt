@@ -137,6 +137,75 @@ enum class ItrQuickFilter(val titleRu: String) {
 }
 
 /**
+ * Режимы отображения карточек задач на главном экране:
+ * 1. COMPACT — Компактный диспетчерский список (до 3 пунктов чек-листа, высокая плотность обзора).
+ * 2. TIMELINE — Таймлайн по часам смены (выделенная шкала интервала с ЧЧ:ММ до ЧЧ:ММ слева).
+ * 3. QUICK_ACTION — Карточки с быстрыми действиями (весь чек-лист с объёмами + кнопка сдачи в 1 клик).
+ */
+enum class TaskCardDisplayMode(val titleRu: String) {
+    COMPACT("Список"),
+    TIMELINE("По часам"),
+    QUICK_ACTION("Быстрый отчёт")
+}
+
+@Composable
+fun TaskDisplayModeSwitcherBar(
+    selectedMode: TaskCardDisplayMode,
+    onSelectMode: (TaskCardDisplayMode) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val tokens = LocalAppThemeTokens.current
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = "Вид карточек:",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            TaskCardDisplayMode.entries.forEach { mode ->
+                val isSelected = selectedMode == mode
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = if (isSelected) {
+                        MaterialTheme.colorScheme.primary.copy(alpha = if (tokens.isDark) 0.24f else 0.14f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                    },
+                    border = if (isSelected) {
+                        BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f))
+                    } else {
+                        null
+                    },
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { onSelectMode(mode) }
+                        .testTag("task_display_mode_${mode.name}")
+                ) {
+                    Text(
+                        text = mode.titleRu,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                        color = if (isSelected) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
  * Сегментированный переключатель ролевых интерфейсов, отображающий только режимы,
  * доступные уровню прав текущего пользователя:
  * - Рабочий видит только свой список задач
@@ -401,7 +470,8 @@ fun WorkerPersonaTaskCard(
     availableEmployees: List<CorporateEmployee> = emptyList(),
     expectedXp: Int? = null,
     onApproveTask: (() -> Unit)? = null,
-    onRejectTask: (() -> Unit)? = null
+    onRejectTask: (() -> Unit)? = null,
+    displayMode: TaskCardDisplayMode = TaskCardDisplayMode.COMPACT
 ) {
     val tokens = LocalAppThemeTokens.current
     val doneColor = tokens.statusDoneColor
@@ -568,11 +638,16 @@ fun WorkerPersonaTaskCard(
                         trackColor = MaterialTheme.colorScheme.surfaceVariant
                     )
                     if (subtasks.isNotEmpty()) {
+                        val visibleSubtasks = if (displayMode == TaskCardDisplayMode.QUICK_ACTION) {
+                            subtasks
+                        } else {
+                            subtasks.take(3)
+                        }
                         Column(
                             verticalArrangement = Arrangement.spacedBy(3.dp),
                             modifier = Modifier.padding(top = 2.dp)
                         ) {
-                            subtasks.take(3).forEach { sub ->
+                            visibleSubtasks.forEach { sub ->
                                 val subDone = sub.isDone || sub.progressPercent >= 100
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
@@ -580,13 +655,7 @@ fun WorkerPersonaTaskCard(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(6.dp))
-                                        .then(
-                                            if (onToggleSubtask != null) {
-                                                Modifier.clickable { onToggleSubtask(sub.id) }
-                                            } else {
-                                                Modifier
-                                            }
-                                        )
+                                        .clickable { onToggleSubtask(sub.id) }
                                         .padding(vertical = 2.dp)
                                 ) {
                                     Icon(
@@ -603,15 +672,123 @@ fun WorkerPersonaTaskCard(
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f)
                                     )
+                                    if (sub.effectiveTargetVolume > 0.0) {
+                                        Text(
+                                            text = "${SubtaskItem.formatVolumeNumber(sub.effectiveCompletedVolume)}/${SubtaskItem.formatVolumeNumber(sub.effectiveTargetVolume)} ${sub.effectiveUnit}".trim(),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Medium,
+                                            color = if (subDone) doneColor else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
                                 }
                             }
-                            if (subtasks.size > 3) {
+                            if (displayMode != TaskCardDisplayMode.QUICK_ACTION && subtasks.size > 3) {
                                 Text(
                                     text = "+ ещё ${subtasks.size - 3} п. в чек-листе",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.primary
                                 )
                             }
+                        }
+                    }
+                }
+            }
+
+            if (displayMode == TaskCardDisplayMode.TIMELINE && task.deadlineTime.isNotBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = if (tokens.isDark) 0.16f else 0.09f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.PendingActions,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "Слот смены: ${task.formattedTimeLabel()}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        if (task.parsedStartTime.isNotBlank()) {
+                            Text(
+                                text = "${task.parsedStartTime} → ${task.parsedEndTime}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (displayMode == TaskCardDisplayMode.QUICK_ACTION &&
+                !task.taskStatus.isTerminalOrDone &&
+                task.taskStatus != TaskStatus.ON_REVIEW
+            ) {
+                val needPhotosBeforeSubmit = task.requiresPhotoReport && !task.hasEnoughPhotos()
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (needPhotosBeforeSubmit) {
+                        OutlinedButton(
+                            onClick = onOpenDetail,
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(36.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.CameraAlt,
+                                contentDescription = null,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Прикрепить фото ($currentPhotos/$requiredPhotos)",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    } else {
+                        Button(
+                            onClick = onQuickComplete,
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = doneColor,
+                                contentColor = Color.White
+                            ),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(36.dp)
+                                .testTag("quick_complete_btn_${task.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Check,
+                                contentDescription = null,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (task.requiresApproval) "Сдать в 1 клик" else "Завершить в 1 клик",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold
+                            )
                         }
                     }
                 }
@@ -1224,7 +1401,8 @@ fun ItrPersonaTaskCard(
     expectedXp: Int? = null,
     onQuickComplete: (() -> Unit)? = null,
     onApproveTask: (() -> Unit)? = null,
-    onRejectTask: (() -> Unit)? = null
+    onRejectTask: (() -> Unit)? = null,
+    displayMode: TaskCardDisplayMode = TaskCardDisplayMode.COMPACT
 ) {
     val tokens = LocalAppThemeTokens.current
     val doneColor = tokens.statusDoneColor
@@ -1410,11 +1588,16 @@ fun ItrPersonaTaskCard(
                         trackColor = MaterialTheme.colorScheme.surfaceVariant
                     )
                     if (subtasks.isNotEmpty()) {
+                        val visibleSubtasks = if (displayMode == TaskCardDisplayMode.QUICK_ACTION) {
+                            subtasks
+                        } else {
+                            subtasks.take(3)
+                        }
                         Column(
                             verticalArrangement = Arrangement.spacedBy(3.dp),
                             modifier = Modifier.padding(top = 2.dp)
                         ) {
-                            subtasks.take(3).forEach { sub ->
+                            visibleSubtasks.forEach { sub ->
                                 val subDone = sub.isDone || sub.progressPercent >= 100
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
@@ -1445,15 +1628,63 @@ fun ItrPersonaTaskCard(
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f)
                                     )
+                                    if (sub.effectiveTargetVolume > 0.0) {
+                                        Text(
+                                            text = "${SubtaskItem.formatVolumeNumber(sub.effectiveCompletedVolume)}/${SubtaskItem.formatVolumeNumber(sub.effectiveTargetVolume)} ${sub.effectiveUnit}".trim(),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Medium,
+                                            color = if (subDone) doneColor else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
                                 }
                             }
-                            if (subtasks.size > 3) {
+                            if (displayMode != TaskCardDisplayMode.QUICK_ACTION && subtasks.size > 3) {
                                 Text(
                                     text = "+ ещё ${subtasks.size - 3} п. в чек-листе",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.primary
                                 )
                             }
+                        }
+                    }
+                }
+            }
+
+            if (displayMode == TaskCardDisplayMode.TIMELINE && task.deadlineTime.isNotBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = if (tokens.isDark) 0.16f else 0.09f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.PendingActions,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "Слот смены: ${task.formattedTimeLabel()}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        if (task.parsedStartTime.isNotBlank()) {
+                            Text(
+                                text = "${task.parsedStartTime} → ${task.parsedEndTime}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
                 }
@@ -1544,6 +1775,112 @@ fun ItrPersonaTaskCard(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                     )
+                }
+            }
+
+            if (canApprove &&
+                (task.taskStatus == TaskStatus.ON_REVIEW ||
+                    (task.taskStatus == TaskStatus.IN_PROGRESS && pct >= 100 && task.photoItems.isNotEmpty())) &&
+                onApproveTask != null &&
+                onRejectTask != null
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = onApproveTask,
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = doneColor,
+                            contentColor = if (tokens.isHighContrastField) Color(0xFF111312) else Color.White
+                        ),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(36.dp)
+                    ) {
+                        Text("Принять", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(36.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(onClick = onRejectTask)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = "Отклонить",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                    }
+                }
+            } else if (displayMode == TaskCardDisplayMode.QUICK_ACTION &&
+                !task.taskStatus.isTerminalOrDone &&
+                task.taskStatus != TaskStatus.ON_REVIEW &&
+                onQuickComplete != null
+            ) {
+                val currentPhotos = task.photoItems.size
+                val requiredPhotos = task.minPhotoCount.toInt()
+                val needPhotosBeforeSubmit = task.requiresPhotoReport && !task.hasEnoughPhotos()
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (needPhotosBeforeSubmit) {
+                        OutlinedButton(
+                            onClick = onClick,
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(36.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.CameraAlt,
+                                contentDescription = null,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Прикрепить фото ($currentPhotos/$requiredPhotos)",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    } else {
+                        Button(
+                            onClick = onQuickComplete,
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = doneColor,
+                                contentColor = Color.White
+                            ),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(36.dp)
+                                .testTag("itr_quick_complete_btn_${task.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Check,
+                                contentDescription = null,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (task.requiresApproval) "Сдать в 1 клик" else "Завершить в 1 клик",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
                 }
             }
         }

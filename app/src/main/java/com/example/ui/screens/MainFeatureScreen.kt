@@ -150,7 +150,9 @@ import com.example.ui.components.ItrScopeFilter
 import com.example.ui.components.ItrSubdivisionScopeBar
 import com.example.ui.components.PersonaModeSwitcherBar
 import com.example.ui.components.PersonaUiMode
+import com.example.ui.components.TaskCardDisplayMode
 import com.example.ui.components.TaskDetailDialog
+import com.example.ui.components.TaskDisplayModeSwitcherBar
 import com.example.ui.components.TaskItemCard
 import com.example.ui.components.ThemeSettingsDialog
 import com.example.ui.components.WorkerPersonaTaskCard
@@ -1254,6 +1256,7 @@ private fun TodayTasksContent(
     }
     var showFullMonthCalendar by remember { mutableStateOf(false) }
     var workerShowCompletedTab by remember { mutableStateOf(false) }
+    var selectedCardDisplayMode by remember { mutableStateOf(TaskCardDisplayMode.COMPACT) }
 
     var homeTaskPendingReject by remember { mutableStateOf<TaskDocument?>(null) }
     var homeRejectCommentInput by remember { mutableStateOf("") }
@@ -1441,6 +1444,17 @@ private fun TodayTasksContent(
                 PersonaUiMode.DIRECTOR -> true
             }
             matchesQuery && matchesModeAndFilter
+        }.let { matched ->
+            if (selectedCardDisplayMode == TaskCardDisplayMode.TIMELINE) {
+                matched.sortedWith(
+                    compareBy<TaskDocument> { it.dueDateEpochDay }
+                        .thenBy { it.parsedStartTime.ifBlank { it.parsedEndTime } }
+                        .thenBy { it.parsedEndTime }
+                        .thenByDescending { it.taskPriority.weight }
+                )
+            } else {
+                matched
+            }
         }
     }
 
@@ -1620,6 +1634,13 @@ private fun TodayTasksContent(
                     }
                 }
 
+                item {
+                    TaskDisplayModeSwitcherBar(
+                        selectedMode = selectedCardDisplayMode,
+                        onSelectMode = { selectedCardDisplayMode = it }
+                    )
+                }
+
                 if (filteredTasks.isEmpty()) {
                     item {
                         EmptyTasksCleanCard(
@@ -1650,7 +1671,8 @@ private fun TodayTasksContent(
                             onRejectTask = {
                                 homeRejectCommentInput = ""
                                 homeTaskPendingReject = task
-                            }
+                            },
+                            displayMode = selectedCardDisplayMode
                         )
                     }
                 }
@@ -1693,6 +1715,13 @@ private fun TodayTasksContent(
                         completedCount = itrCompletedCount,
                         allCount = itrAllActiveCount,
                         onSelectFilter = { pill -> selectedItrFilter = pill }
+                    )
+                }
+
+                item {
+                    TaskDisplayModeSwitcherBar(
+                        selectedMode = selectedCardDisplayMode,
+                        onSelectMode = { selectedCardDisplayMode = it }
                     )
                 }
 
@@ -1760,7 +1789,8 @@ private fun TodayTasksContent(
                                         homeRejectCommentInput = ""
                                         homeTaskPendingReject = task
                                     },
-                                    onQuickComplete = { onQuickCompleteTask(task) }
+                                    onQuickComplete = { onQuickCompleteTask(task) },
+                                    displayMode = selectedCardDisplayMode
                                 )
                             }
                         }

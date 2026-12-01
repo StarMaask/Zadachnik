@@ -550,7 +550,7 @@ fun CreateTaskDialog(
             usePlatformDefaultWidth = false,
             dismissOnClickOutside = false,
             dismissOnBackPress = true,
-            decorFitsSystemWindows = true
+            decorFitsSystemWindows = false
         )
     ) {
         BackHandler(enabled = true) {
@@ -561,9 +561,10 @@ fun CreateTaskDialog(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color.Black.copy(alpha = 0.45f))
-                .systemBarsPadding()
+                .statusBarsPadding()
+                .navigationBarsPadding()
                 .imePadding()
-                .padding(horizontal = 8.dp, vertical = 8.dp),
+                .padding(start = 10.dp, end = 10.dp, top = 12.dp, bottom = 24.dp),
             contentAlignment = Alignment.Center
         ) {
             Surface(
@@ -574,7 +575,7 @@ fun CreateTaskDialog(
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = 560.dp)
-                    .fillMaxHeight(0.92f)
+                    .fillMaxHeight(0.88f)
             ) {
                 Column(modifier = Modifier.fillMaxSize()) {
                     // =========================================================================

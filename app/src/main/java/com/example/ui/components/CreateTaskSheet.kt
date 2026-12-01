@@ -184,7 +184,7 @@ private fun computeCreateTaskInitialValues(
             useTimeRange = true,
             startTime = "08:00",
             endTime = "18:00",
-            requiresPhoto = true,
+            requiresPhoto = false,
             minPhotoCountText = "1",
             initialEditSubtasks = emptyList(),
             hasVolumeRequirement = false,
@@ -379,7 +379,7 @@ fun CreateTaskDialog(
         mutableStateListOf<SubtaskItem>().apply { addAll(initialValues.initialEditSubtasks) }
     }
     var draftItemTitle by remember(editTaskId) { mutableStateOf("") }
-    var draftItemVolText by remember(editTaskId) { mutableStateOf("1") }
+    var draftItemVolText by remember(editTaskId) { mutableStateOf("") }
     var draftItemUnit by remember(editTaskId) { mutableStateOf("шт") }
     var draftUnitMenuExpanded by remember(editTaskId) { mutableStateOf(false) }
 
@@ -544,40 +544,32 @@ fun CreateTaskDialog(
         }
     }
 
-    Dialog(
-        onDismissRequest = handleBackNavigation,
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            dismissOnClickOutside = false,
-            dismissOnBackPress = true,
-            decorFitsSystemWindows = false
-        )
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.52f))
+            .clickable(enabled = true, onClick = {})
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .imePadding()
+            .padding(horizontal = 10.dp, vertical = 10.dp),
+        contentAlignment = Alignment.Center
     ) {
         BackHandler(enabled = true) {
             handleBackNavigation()
         }
 
-        Box(
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 3.dp,
+            shadowElevation = 12.dp,
             modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.45f))
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .imePadding()
-                .padding(start = 10.dp, end = 10.dp, top = 12.dp, bottom = 24.dp),
-            contentAlignment = Alignment.Center
+                .fillMaxWidth()
+                .widthIn(max = 560.dp)
+                .fillMaxHeight()
         ) {
-            Surface(
-                shape = RoundedCornerShape(22.dp),
-                color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 3.dp,
-                shadowElevation = 12.dp,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .widthIn(max = 560.dp)
-                    .fillMaxHeight(0.88f)
-            ) {
-                Column(modifier = Modifier.fillMaxSize()) {
+            Column(modifier = Modifier.fillMaxSize()) {
                     // =========================================================================
                     // ШАПКА КАРТОЧКИ ПОСТАНОВКИ ЗАДАЧИ (КОМПАКТНАЯ, В ГРАНИЦАХ ЭКРАНА)
                     // =========================================================================
@@ -1232,7 +1224,6 @@ fun CreateTaskDialog(
                         }
                     }
                 }
-            }
         }
     }
 
@@ -1997,6 +1988,7 @@ private fun CreateTaskWorkScopePanel(
                 )
             )
             onDraftItemTitleChange("")
+            onDraftItemVolTextChange("")
         }
     }
 
@@ -2121,7 +2113,7 @@ private fun CreateTaskWorkScopePanel(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(softFieldBg)
-                                .padding(horizontal = 6.dp, vertical = 4.dp)
+                                .padding(horizontal = 8.dp, vertical = 5.dp)
                         ) {
                             BasicTextField(
                                 value = rowQtyText,
@@ -2136,11 +2128,11 @@ private fun CreateTaskWorkScopePanel(
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                 textStyle = MaterialTheme.typography.labelMedium.copy(
                                     fontWeight = FontWeight.Bold,
-                                    textAlign = TextAlign.End,
+                                    textAlign = TextAlign.Center,
                                     color = MaterialTheme.colorScheme.onSurface
                                 ),
                                 modifier = Modifier
-                                    .width(38.dp)
+                                    .width(56.dp)
                                     .testTag("draft_subtask_qty_row_$idx")
                             )
                             Box {
@@ -2182,21 +2174,22 @@ private fun CreateTaskWorkScopePanel(
                         }
                         IconButton(
                             onClick = { draftChecklistItems.removeAt(idx) },
-                            modifier = Modifier.size(26.dp)
+                            modifier = Modifier.size(28.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Close,
                                 contentDescription = "Удалить пункт",
-                                modifier = Modifier.size(15.dp)
+                                modifier = Modifier.size(16.dp)
                             )
                         }
                     }
                 }
             }
 
-            // Поле ввода нового пункта контрольного чек-листа + кнопка добавления
+            // Удобная карточка добавления нового пункта контрольного чек-листа:
+            // строка 1 — полное название пункта; строка 2 — широкое поле количества (по умолчанию пустое), выбор ед. изм. и кнопка «Добавить»
             Surface(
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(14.dp),
                 color = MaterialTheme.colorScheme.surface,
                 border = BorderStroke(
                     1.dp,
@@ -2205,75 +2198,100 @@ private fun CreateTaskWorkScopePanel(
                 ),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Box(modifier = Modifier.weight(1f)) {
-                        if (draftItemTitle.isEmpty()) {
+                    TextField(
+                        value = draftItemTitle,
+                        onValueChange = onDraftItemTitleChange,
+                        placeholder = {
                             Text(
-                                text = "Новый пункт чек-листа (что проверить/сделать)...",
-                                style = MaterialTheme.typography.bodySmall,
+                                text = "Новый пункт чек-листа (что проверить / сделать)...",
+                                style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
                             )
-                        }
-                        BasicTextField(
-                            value = draftItemTitle,
-                            onValueChange = onDraftItemTitleChange,
-                            singleLine = true,
-                            textStyle = MaterialTheme.typography.bodyMedium.copy(
-                                color = MaterialTheme.colorScheme.onSurface
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("draft_subtask_title_input")
-                        )
-                    }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(10.dp),
+                        colors = TextFieldDefaults.colors(
+                            focusedContainerColor = softFieldBg,
+                            unfocusedContainerColor = softFieldBg,
+                            focusedIndicatorColor = Color.Transparent,
+                            unfocusedIndicatorColor = Color.Transparent,
+                            disabledIndicatorColor = Color.Transparent
+                        ),
                         modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(softFieldBg)
-                            .padding(horizontal = 6.dp, vertical = 4.dp)
+                            .fillMaxWidth()
+                            .testTag("draft_subtask_title_input")
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        BasicTextField(
+                        TextField(
                             value = draftItemVolText,
                             onValueChange = onDraftItemVolTextChange,
+                            placeholder = {
+                                Text(
+                                    text = "Кол-во (объём)",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                            textStyle = MaterialTheme.typography.labelMedium.copy(
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(
                                 fontWeight = FontWeight.Bold,
-                                textAlign = TextAlign.End,
                                 color = MaterialTheme.colorScheme.onSurface
                             ),
+                            shape = RoundedCornerShape(10.dp),
+                            colors = TextFieldDefaults.colors(
+                                focusedContainerColor = softFieldBg,
+                                unfocusedContainerColor = softFieldBg,
+                                focusedIndicatorColor = Color.Transparent,
+                                unfocusedIndicatorColor = Color.Transparent,
+                                disabledIndicatorColor = Color.Transparent
+                            ),
                             modifier = Modifier
-                                .width(34.dp)
+                                .weight(1f)
                                 .testTag("draft_subtask_volume_input")
                         )
+
                         Box {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = softFieldBg,
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
+                                    .height(52.dp)
+                                    .clip(RoundedCornerShape(10.dp))
                                     .clickable { onDraftUnitMenuExpandedChange(true) }
-                                    .padding(horizontal = 4.dp, vertical = 1.dp)
                                     .testTag("draft_subtask_unit_dropdown")
                             ) {
-                                Text(
-                                    text = draftItemUnit,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                                Icon(
-                                    imageVector = Icons.Default.ExpandMore,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(14.dp)
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier.padding(horizontal = 12.dp)
+                                ) {
+                                    Text(
+                                        text = draftItemUnit,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Default.ExpandMore,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
                             }
                             DropdownMenu(
                                 expanded = draftUnitMenuExpanded,
@@ -2290,40 +2308,34 @@ private fun CreateTaskWorkScopePanel(
                                 }
                             }
                         }
+
+                        Button(
+                            onClick = addCurrentChecklistItem,
+                            enabled = draftItemTitle.isNotBlank(),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                            modifier = Modifier
+                                .height(52.dp)
+                                .testTag("add_draft_subtask_button")
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "Добавить",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
-                }
-            }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Button(
-                    onClick = addCurrentChecklistItem,
-                    enabled = draftItemTitle.isNotBlank(),
-                    shape = RoundedCornerShape(10.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    modifier = Modifier
-                        .height(36.dp)
-                        .testTag("add_draft_subtask_button")
-                ) {
-                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = "Добавить пункт в чек-лист",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-
-                if (draftChecklistItems.isNotEmpty()) {
-                    Text(
-                        text = "Итого: ${draftChecklistItems.size} п.",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
+                    if (draftChecklistItems.isNotEmpty()) {
+                        Text(
+                            text = "Добавлено пунктов в чек-лист: ${draftChecklistItems.size}",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
                 }
             }
 

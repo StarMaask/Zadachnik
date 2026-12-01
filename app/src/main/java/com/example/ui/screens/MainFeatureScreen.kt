@@ -379,7 +379,12 @@ fun MainFeatureScreen(
     }
 
     val reviewQueueCount = remember(roleVisibleTasks) {
-        roleVisibleTasks.count { it.taskStatus == TaskStatus.ON_REVIEW }
+        roleVisibleTasks.count { task ->
+            task.taskStatus == TaskStatus.ON_REVIEW ||
+                (task.taskStatus == TaskStatus.IN_PROGRESS &&
+                    task.rejectionReason.isNullOrBlank() &&
+                    (task.completionPercent() >= 100 || task.photoItems.isNotEmpty()))
+        }
     }
 
     val selectedTask = remember(roleVisibleTasks, selectedTaskId) {
@@ -1421,10 +1426,15 @@ private fun TodayTasksContent(
                     }
                 }
                 PersonaUiMode.ITR -> {
-                    val matchesDateOrAll = if (selectedItrFilter == ItrQuickFilter.COMPLETED) {
+                    val matchesDateOrAll = if (
+                        selectedItrFilter == ItrQuickFilter.COMPLETED ||
+                        selectedItrFilter == ItrQuickFilter.ON_REVIEW ||
+                        selectedItrFilter == ItrQuickFilter.PROBLEMS
+                    ) {
                         true
                     } else if (selectedFilter == TaskFilterTab.CALENDAR_DATE) {
-                        task.dueDateEpochDay == selectedCalendarEpochDay
+                        task.dueDateEpochDay == selectedCalendarEpochDay ||
+                            task.taskStatus == TaskStatus.ON_REVIEW
                     } else {
                         true
                     }
@@ -1432,10 +1442,14 @@ private fun TodayTasksContent(
                         ItrQuickFilter.IN_WORK -> {
                             task.taskStatus == TaskStatus.NEW ||
                                 task.taskStatus == TaskStatus.IN_PROGRESS ||
-                                task.taskStatus == TaskStatus.REJECTED
+                                task.taskStatus == TaskStatus.REJECTED ||
+                                task.taskStatus == TaskStatus.ON_REVIEW
                         }
                         ItrQuickFilter.ON_REVIEW -> {
-                            task.taskStatus == TaskStatus.ON_REVIEW
+                            task.taskStatus == TaskStatus.ON_REVIEW ||
+                                (task.taskStatus == TaskStatus.IN_PROGRESS &&
+                                    task.rejectionReason.isNullOrBlank() &&
+                                    (task.completionPercent() >= 100 || task.photoItems.isNotEmpty()))
                         }
                         ItrQuickFilter.PROBLEMS -> {
                             task.taskStatus == TaskStatus.OVERDUE ||
@@ -1474,7 +1488,12 @@ private fun TodayTasksContent(
         }
     }
     val itrOnReviewCount = remember(itrScopeTasks) {
-        itrScopeTasks.count { it.taskStatus == TaskStatus.ON_REVIEW }
+        itrScopeTasks.count { task ->
+            task.taskStatus == TaskStatus.ON_REVIEW ||
+                (task.taskStatus == TaskStatus.IN_PROGRESS &&
+                    task.rejectionReason.isNullOrBlank() &&
+                    (task.completionPercent() >= 100 || task.photoItems.isNotEmpty()))
+        }
     }
     val itrProblemsCount = remember(itrScopeTasks) {
         itrScopeTasks.count {
@@ -1724,6 +1743,61 @@ private fun TodayTasksContent(
                         allCount = itrAllActiveCount,
                         onSelectFilter = { pill -> selectedItrFilter = pill }
                     )
+                }
+
+                if (itrOnReviewCount > 0 && selectedItrFilter != ItrQuickFilter.ON_REVIEW) {
+                    item {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = Color(0xFFF59E0B).copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.45f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable { selectedItrFilter = ItrQuickFilter.ON_REVIEW }
+                                .testTag("itr_pending_reviews_banner")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.FactCheck,
+                                        contentDescription = null,
+                                        tint = Color(0xFFD97706),
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Column {
+                                        Text(
+                                            text = "Отчёты на проверке: $itrOnReviewCount",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = "Нажмите, чтобы показать все отправленные отчёты",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = "Показать",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFFD97706)
+                                )
+                            }
+                        }
+                    }
                 }
 
                 item {

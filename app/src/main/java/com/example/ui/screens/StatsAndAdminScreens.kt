@@ -138,13 +138,11 @@ fun ApprovalsQueueScreen(
     )
     val isWorkerRole = activeEmployee.role == CorporateRole.WORKER
     val onReviewTasks = remember(allTasks) {
-        allTasks.filter {
-            it.taskStatus != TaskStatus.APPROVED &&
-                it.taskStatus != TaskStatus.ARCHIVED &&
-                it.taskStatus != TaskStatus.REJECTED &&
-                it.rejectionReason.isNullOrBlank() &&
-                (it.taskStatus == TaskStatus.ON_REVIEW ||
-                    (it.taskStatus == TaskStatus.IN_PROGRESS && (it.completionPercent() >= 100 || it.photoItems.isNotEmpty())))
+        allTasks.filter { task ->
+            task.taskStatus == TaskStatus.ON_REVIEW ||
+                (task.taskStatus == TaskStatus.IN_PROGRESS &&
+                    task.rejectionReason.isNullOrBlank() &&
+                    (task.completionPercent() >= 100 || task.photoItems.isNotEmpty()))
         }
     }
     val rejectedTasks = remember(allTasks) {

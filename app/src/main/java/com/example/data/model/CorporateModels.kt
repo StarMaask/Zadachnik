@@ -831,7 +831,7 @@ data class TaskDocument(
     fun withLockedCompletionPriority(priorityAtCompletion: TaskPriority = taskPriority): TaskDocument {
         if (lockedPriorityAtCompletion != null) return this
         val otherTags = tags.filterNot { it.startsWith("__xplock__|") }
-        return copy(tags = (otherTags + "__xplock__|${priorityAtCompletion.code}").take(12))
+        return copy(tags = (otherTags + "__xplock__|${priorityAtCompletion.code}").take(10))
     }
 
     fun canBeCancelledBy(actor: CorporateEmployee): Boolean {

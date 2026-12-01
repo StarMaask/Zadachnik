@@ -1318,10 +1318,15 @@ class EzhednevnikRepository(private val db: FirebaseFirestore) {
             "targetVolume" to task.targetVolume,
             "completedVolume" to task.completedVolume,
             "volumeUnit" to task.volumeUnit.take(32),
-            "status" to task.status,
             "historyItems" to task.historyItems.takeLast(50).map { it.take(480) },
             "updatedAt" to FieldValue.serverTimestamp()
         )
+        // Не перезаписываем статус в Firestore, если задача уже отправлена на проверку (ON_REVIEW) или принята (APPROVED)
+        val existingSnap = runCatching { docRef.get().await() }.getOrNull()
+        val remoteStatus = existingSnap?.getString("status")?.let { TaskStatus.fromCode(it) }
+        if (remoteStatus != TaskStatus.ON_REVIEW && remoteStatus != TaskStatus.APPROVED && remoteStatus != TaskStatus.ARCHIVED) {
+            payload["status"] = task.status
+        }
         if (boundedTags != null) {
             payload["tags"] = boundedTags
         }
@@ -1666,14 +1671,18 @@ class EzhednevnikRepository(private val db: FirebaseFirestore) {
         val safeHistory = updatedTask.historyItems.takeLast(50).map { it.take(480) }
         val docRef = db.collection("tasks").document(updatedTask.id)
         try {
-            docRef.update(
-                mapOf(
-                    "photoItems" to safePhotos,
-                    "status" to updatedTask.status,
-                    "historyItems" to safeHistory,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            val payload = mutableMapOf<String, Any>(
+                "photoItems" to safePhotos,
+                "historyItems" to safeHistory,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            // Не откатываем статус задачи в Firestore с ON_REVIEW / APPROVED обратно на IN_PROGRESS при фоновой догрузке фото
+            val existingSnap = runCatching { docRef.get().await() }.getOrNull()
+            val remoteStatus = existingSnap?.getString("status")?.let { TaskStatus.fromCode(it) }
+            if (remoteStatus != TaskStatus.ON_REVIEW && remoteStatus != TaskStatus.APPROVED && remoteStatus != TaskStatus.ARCHIVED) {
+                payload["status"] = updatedTask.status
+            }
+            docRef.update(payload).await()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -1835,6 +1844,7 @@ class EzhednevnikRepository(private val db: FirebaseFirestore) {
         val docRef = db.collection("tasks").document(stampedTask.id)
         val updates = mutableMapOf<String, Any>(
             "status" to targetStatus.code,
+            "rejectionReason" to "",
             "targetVolume" to stampedTask.targetVolume,
             "completedVolume" to stampedTask.completedVolume,
             "volumeUnit" to stampedTask.volumeUnit.take(32),
@@ -1862,6 +1872,7 @@ class EzhednevnikRepository(private val db: FirebaseFirestore) {
                             uid,
                             stampedTask.copy(
                                 status = targetStatus.code,
+                                rejectionReason = null,
                                 photoItems = safePhotos,
                                 subtaskItems = boundedSubtasks,
                                 tags = boundedTags,
@@ -1968,6 +1979,7 @@ class EzhednevnikRepository(private val db: FirebaseFirestore) {
                 mapOf(
                     "status" to TaskStatus.APPROVED.code,
                     "approvedByName" to supervisor.fullName.take(120),
+                    "rejectionReason" to "",
                     "tags" to boundedTags,
                     "historyItems" to updatedHistory,
                     "commentItems" to updatedComments,
@@ -2175,14 +2187,22 @@ class EzhednevnikRepository(private val db: FirebaseFirestore) {
     ): Result<Int> = runCatching {
         val uid = requireUserId()
         val eligibleTasks = tasks.filter { task ->
-            task.id.isNotBlank() && (
-                (task.dueDateEpochDay <= currentEpochDay && task.taskStatus.isEligibleForCarryover) ||
+            task.id.isNotBlank() && task.taskStatus.isEligibleForCarryover && (
+                task.dueDateEpochDay <= currentEpochDay ||
                     (task.dueDateEpochDay == targetEpochDay && task.carryoverCount > 0L)
                 )
         }
         if (eligibleTasks.isEmpty()) return@runCatching 0
 
+        var carriedInCloudCount = 0
         eligibleTasks.forEach { task ->
+            val docRef = db.collection("tasks").document(task.id)
+            val existingSnap = runCatching { docRef.get().await() }.getOrNull()
+            val remoteStatus = existingSnap?.getString("status")?.let { TaskStatus.fromCode(it) }
+            // Никогда не перезаписываем автопереносом задачу, если в облаке по ней уже отправлен отчёт (ON_REVIEW) или она принята (APPROVED)
+            if (remoteStatus != null && !remoteStatus.isEligibleForCarryover) {
+                return@forEach
+            }
             val carriedTask = if (task.dueDateEpochDay < targetEpochDay) {
                 task.carryOverToDay(
                     targetEpochDay = targetEpochDay,
@@ -2193,18 +2213,21 @@ class EzhednevnikRepository(private val db: FirebaseFirestore) {
                 if (task.revisionTimestamp > 0L) task else task.withUpdatedRevision()
             }
             upsertTaskInFirestore(carriedTask).getOrThrow()
+            carriedInCloudCount++
         }
 
-        appendAuditLog(
-            uid = uid,
-            actor = actor,
-            actionType = "AUTO_CARRYOVER",
-            targetType = "SYSTEM",
-            targetId = "day_$currentEpochDay",
-            details = "Автоматический перенос ${eligibleTasks.size} невыполненных задач на следующий день с сохранением originalDueDate"
-        )
+        if (carriedInCloudCount > 0) {
+            appendAuditLog(
+                uid = uid,
+                actor = actor,
+                actionType = "AUTO_CARRYOVER",
+                targetType = "SYSTEM",
+                targetId = "day_$currentEpochDay",
+                details = "Автоматический перенос $carriedInCloudCount невыполненных задач на следующий день с сохранением originalDueDate"
+            )
+        }
 
-        eligibleTasks.size
+        carriedInCloudCount
     }
 
     // --- TEMPLATES & GENERATED REPORTS ---

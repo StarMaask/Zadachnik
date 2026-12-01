@@ -2450,7 +2450,10 @@ fun TaskDetailDialog(
                                 .navigationBarsPadding()
                                 .padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 20.dp)
                         ) {
-                            if (canApproveThisTask) {
+                            val isWaitingForReview = task.taskStatus == TaskStatus.ON_REVIEW
+                            val hasEnoughPhotosNow = task.hasEnoughPhotos()
+
+                            if (canApproveThisTask && isWaitingForReview) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -2502,78 +2505,130 @@ fun TaskDetailDialog(
                                     }
                                 }
                             } else {
-                                val hasEnoughPhotosNow = task.hasEnoughPhotos()
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    if (!hasEnoughPhotosNow) {
-                                        OutlinedButton(
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        if (!hasEnoughPhotosNow) {
+                                            OutlinedButton(
+                                                onClick = {
+                                                    val hasCamPerm = ContextCompat.checkSelfPermission(
+                                                        context,
+                                                        Manifest.permission.CAMERA
+                                                    ) == PackageManager.PERMISSION_GRANTED
+                                                    if (hasCamPerm) {
+                                                        openNativeCamera()
+                                                    } else {
+                                                        cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                                                    }
+                                                },
+                                                shape = RoundedCornerShape(12.dp),
+                                                modifier = Modifier
+                                                    .heightIn(min = 50.dp)
+                                                    .testTag("bottom_bar_open_camera_button")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.PhotoCamera,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(17.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text(
+                                                    text = "Фото (${task.photoItems.size}/${task.minPhotoCount})",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+                                            }
+                                        }
+
+                                        val submitLabel = when {
+                                            task.taskStatus == TaskStatus.ON_REVIEW -> "Обновить отчёт"
+                                            assigneeRole == com.example.data.model.CorporateRole.ITR -> "Сдать руководителю"
+                                            task.requiresApproval -> "Сдать на проверку"
+                                            else -> "Завершить задачу"
+                                        }
+                                        Button(
                                             onClick = {
-                                                val hasCamPerm = ContextCompat.checkSelfPermission(
-                                                    context,
-                                                    Manifest.permission.CAMERA
-                                                ) == PackageManager.PERMISSION_GRANTED
-                                                if (hasCamPerm) {
-                                                    openNativeCamera()
-                                                } else {
-                                                    cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
-                                                }
+                                                onSubmitWorkerVolumeReport(null, photoComment)
+                                                onDismiss()
                                             },
                                             shape = RoundedCornerShape(12.dp),
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = emeraldPrimary,
+                                                contentColor = Color.White
+                                            ),
                                             modifier = Modifier
+                                                .weight(1f)
                                                 .heightIn(min = 50.dp)
-                                                .testTag("bottom_bar_open_camera_button")
+                                                .testTag("submit_task_completion_button")
                                         ) {
                                             Icon(
-                                                imageVector = Icons.Default.PhotoCamera,
+                                                imageVector = Icons.Default.CheckCircle,
                                                 contentDescription = null,
-                                                modifier = Modifier.size(17.dp)
+                                                modifier = Modifier.size(18.dp)
                                             )
-                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Spacer(modifier = Modifier.width(8.dp))
                                             Text(
-                                                text = "Фото (${task.photoItems.size}/${task.minPhotoCount})",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                fontWeight = FontWeight.SemiBold
+                                                text = submitLabel,
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
                                             )
                                         }
                                     }
 
-                                    val submitLabel = when {
-                                        task.taskStatus == TaskStatus.ON_REVIEW -> "Обновить отчёт"
-                                        assigneeRole == com.example.data.model.CorporateRole.ITR -> "Сдать руководителю"
-                                        task.requiresApproval -> "Сдать на проверку"
-                                        else -> "Завершить задачу"
-                                    }
-                                    Button(
-                                        onClick = {
-                                            onSubmitWorkerVolumeReport(null, photoComment)
-                                            onDismiss()
-                                        },
-                                        shape = RoundedCornerShape(12.dp),
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = emeraldPrimary,
-                                            contentColor = Color.White
-                                        ),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .heightIn(min = 50.dp)
-                                            .testTag("submit_task_completion_button")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.CheckCircle,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Text(
-                                            text = submitLabel,
-                                            style = MaterialTheme.typography.labelLarge,
-                                            fontWeight = FontWeight.Bold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
+                                    if (canApproveThisTask) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            OutlinedButton(
+                                                onClick = { showRejectDialog = true },
+                                                shape = RoundedCornerShape(10.dp),
+                                                border = BorderStroke(1.dp, crimsonSecondary.copy(alpha = 0.55f)),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .heightIn(min = 42.dp)
+                                                    .testTag("reject_report_button")
+                                            ) {
+                                                Text(
+                                                    text = "Отклонить",
+                                                    color = crimsonSecondary,
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+                                            }
+                                            OutlinedButton(
+                                                onClick = {
+                                                    onApproveReport(supervisorNote)
+                                                    showApprovedOutcomeDialog = true
+                                                },
+                                                shape = RoundedCornerShape(10.dp),
+                                                border = BorderStroke(1.dp, emeraldPrimary.copy(alpha = 0.65f)),
+                                                modifier = Modifier
+                                                    .weight(1.35f)
+                                                    .heightIn(min = 42.dp)
+                                                    .testTag("approve_report_button")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Check,
+                                                    contentDescription = null,
+                                                    tint = emeraldPrimary,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text(
+                                                    text = "Принять сразу",
+                                                    color = emeraldPrimary,
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }

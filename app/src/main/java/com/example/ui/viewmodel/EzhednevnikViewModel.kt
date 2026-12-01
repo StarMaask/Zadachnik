@@ -351,21 +351,12 @@ class EzhednevnikViewModel(
                     } else {
                         task
                     }
-                    val normalizedDateTask = if (baseDateTask.shouldAutoCarryOverToToday(todayReal)) {
-                        baseDateTask.carryOverToDay(
-                            targetEpochDay = todayReal,
-                            timestampText = SimpleDateFormat("dd.MM HH:mm", Locale.forLanguageTag("ru")).format(Date()),
-                            actorName = "Автоперенос 23:59"
-                        )
+                    if (cleanEncoded != baseDateTask.subtaskItems) {
+                        val newT = if (cleanSubtasks.isNotEmpty()) cleanSubtasks.sumOf { it.effectiveTargetVolume } else baseDateTask.effectiveTargetVolume
+                        val newC = if (cleanSubtasks.isNotEmpty()) cleanSubtasks.sumOf { it.effectiveCompletedVolume }.coerceIn(0.0, newT) else baseDateTask.effectiveCompletedVolume
+                        baseDateTask.copy(subtaskItems = cleanEncoded).withUpdatedVolume(newT, newC, baseDateTask.effectiveVolumeUnit)
                     } else {
                         baseDateTask
-                    }
-                    if (cleanEncoded != normalizedDateTask.subtaskItems) {
-                        val newT = if (cleanSubtasks.isNotEmpty()) cleanSubtasks.sumOf { it.effectiveTargetVolume } else normalizedDateTask.effectiveTargetVolume
-                        val newC = if (cleanSubtasks.isNotEmpty()) cleanSubtasks.sumOf { it.effectiveCompletedVolume }.coerceIn(0.0, newT) else normalizedDateTask.effectiveCompletedVolume
-                        normalizedDateTask.copy(subtaskItems = cleanEncoded).withUpdatedVolume(newT, newC, normalizedDateTask.effectiveVolumeUnit)
-                    } else {
-                        normalizedDateTask
                     }
                 }
         } ?: emptyList()
@@ -782,7 +773,6 @@ class EzhednevnikViewModel(
         } catch (_: Exception) {
         }
         initializeUserAndRoleStatus()
-        processAutomaticMidnightCarryover()
         observeFirestoreCarryoverTasks()
         observeMemberRoleUpdates()
         observeRpgWorkspaceUpdates()
@@ -3716,7 +3706,6 @@ class EzhednevnikViewModel(
                     } else {
                         true to null
                     }
-                    repository.updateSubtasksList(updatedTask, updatedTask.subtaskItems, updatedTask.tags)
                     val submitRes = repository.submitTaskCompletion(actor, updatedTask, reportLogNote)
                     if (submitRes.isFailure || !photosOk) {
                         _failedPhotoSyncTaskIds.value = _failedPhotoSyncTaskIds.value + updatedTask.id
@@ -3819,7 +3808,6 @@ class EzhednevnikViewModel(
 
         viewModelScope.launch {
             if (isCloudAuthenticated) {
-                repository.updateSubtasksList(updatedTask, updatedTask.subtaskItems, updatedTask.tags)
                 val res = repository.submitTaskCompletion(actor, updatedTask, logText)
                 if (res.isSuccess) {
                     clearTaskPendingCloudSync(updatedTask.id)

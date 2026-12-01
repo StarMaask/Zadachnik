@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -7,12 +8,14 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -20,6 +23,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -31,6 +35,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
@@ -47,7 +52,7 @@ import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material3.BottomSheetDefaults
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
@@ -59,17 +64,17 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -85,6 +90,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.example.data.model.CorporateEmployee
 import com.example.data.model.CorporateRole
 import com.example.data.model.RecurrenceRule
@@ -101,13 +108,6 @@ import java.time.format.TextStyle
 import java.time.temporal.ChronoUnit
 import java.util.Locale
 
-private enum class CreateSheetSection {
-    ASSIGNEES,
-    DEADLINE,
-    PHOTO,
-    WORK_SCOPE
-}
-
 private data class CreateTaskInitialValues(
     val title: String,
     val description: String,
@@ -117,7 +117,9 @@ private data class CreateTaskInitialValues(
     val resolvedInitialDueDay: Long,
     val initialMonthOffset: Int,
     val selectedPriority: TaskPriority,
-    val deadlineTime: String,
+    val useTimeRange: Boolean,
+    val startTime: String,
+    val endTime: String,
     val requiresPhoto: Boolean,
     val minPhotoCountText: String,
     val initialEditSubtasks: List<SubtaskItem>,
@@ -132,6 +134,27 @@ private data class CreateTaskInitialValues(
     val showMoreOptions: Boolean,
     val hasRecurrenceSeries: Boolean
 )
+
+private fun parseInitialStartAndEndTime(rawDeadlineTime: String): Triple<Boolean, String, String> {
+    val clean = rawDeadlineTime.trim()
+    val parts = clean.split("–", "-").map { it.trim() }.filter { it.isNotBlank() }
+    return if (parts.size >= 2) {
+        Triple(true, parts.first().take(5), parts.last().take(5))
+    } else {
+        Triple(true, "08:00", clean.ifBlank { "18:00" }.take(5))
+    }
+}
+
+private fun shiftTimeByMinutes(timeText: String, deltaMinutes: Int, fallback: String): String {
+    val parts = timeText.trim().split(":")
+    val hour = parts.getOrNull(0)?.toIntOrNull()
+    val minute = parts.getOrNull(1)?.toIntOrNull()
+    if (hour == null || minute == null) return fallback
+    val total = ((hour * 60 + minute + deltaMinutes) % (24 * 60) + (24 * 60)) % (24 * 60)
+    val h = total / 60
+    val m = total % 60
+    return String.format(Locale.US, "%02d:%02d", h, m)
+}
 
 private fun computeCreateTaskInitialValues(
     editingTask: TaskDocument?,
@@ -155,7 +178,9 @@ private fun computeCreateTaskInitialValues(
             resolvedInitialDueDay = initialDueDateEpochDay,
             initialMonthOffset = monthOffset,
             selectedPriority = TaskPriority.MEDIUM,
-            deadlineTime = "18:00",
+            useTimeRange = true,
+            startTime = "08:00",
+            endTime = "18:00",
             requiresPhoto = true,
             minPhotoCountText = "1",
             initialEditSubtasks = emptyList(),
@@ -188,6 +213,9 @@ private fun computeCreateTaskInitialValues(
     val hasSingleVol = subtasks.isEmpty() && editingTask.effectiveTargetVolume > 0.0
     val editUnit = editingTask.effectiveVolumeUnit.ifBlank { "шт" }
     val isStdUnit = editUnit in STANDARD_VOLUME_UNITS
+    val rawTime = editingTask.deadlineTime.ifBlank { "18:00" }
+    val hasExplicitRange = rawTime.contains("–") || rawTime.contains("-")
+    val (_, parsedStart, parsedEnd) = parseInitialStartAndEndTime(rawTime)
 
     return CreateTaskInitialValues(
         title = editingTask.title,
@@ -198,7 +226,9 @@ private fun computeCreateTaskInitialValues(
         resolvedInitialDueDay = dueDay,
         initialMonthOffset = monthOffset,
         selectedPriority = editingTask.taskPriority,
-        deadlineTime = editingTask.deadlineTime.ifBlank { "18:00" },
+        useTimeRange = hasExplicitRange,
+        startTime = if (hasExplicitRange) parsedStart else "08:00",
+        endTime = parsedEnd,
         requiresPhoto = editingTask.requiresPhotoReport,
         minPhotoCountText = editingTask.minPhotoCount.toInt().coerceAtLeast(1).toString(),
         initialEditSubtasks = subtasks,
@@ -219,15 +249,22 @@ private fun computeCreateTaskInitialValues(
             fallbackSubdivision = activeEmployee.groupName
         ),
         showMoreOptions = editingTask.description.isNotBlank() ||
-            editingTask.taskPriority != TaskPriority.MEDIUM ||
             editingTask.recurrence != RecurrenceRule.NONE ||
-            !editingTask.requiresApproval ||
             editingTask.recurrenceSeriesId != null,
         hasRecurrenceSeries = editingTask.recurrenceSeriesId != null
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+/**
+ * Защищённая карточка создания и редактирования задачи:
+ * - Не сбрасывается при случайном свайпе вниз (использует защищённый Dialog с вертикальной прокруткой внутри).
+ * - Нажатие системной кнопки «Назад» сначала сворачивает открытые вложенные списки/календарь,
+ *   а при наличии введённого черновика запрашивает подтверждение перед выходом.
+ * - Поддерживает установку интервала времени выполнения «со скольки до скольки» (с ЧЧ:ММ до ЧЧ:ММ) или дедлайна «до ЧЧ:ММ».
+ * - Позволяет включить/отключить фотоотчёт в 1 касание прямо на главной карточке без перехода в подменю.
+ * - Содержит явный, всегда видимый блок «Контрольный чек-лист и объём работ».
+ */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun CreateTaskDialog(
     activeEmployee: CorporateEmployee,
@@ -241,7 +278,6 @@ fun CreateTaskDialog(
     onCreate: (TaskDraft) -> Unit
 ) {
     val tokens = LocalAppThemeTokens.current
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val editTaskId = editingTask?.id
     val isEditMode = editingTask != null
 
@@ -309,18 +345,29 @@ fun CreateTaskDialog(
         mutableStateOf(initialValues.customAssigneeName)
     }
     var assigneeSearchQuery by remember(editTaskId) { mutableStateOf("") }
+    var assigneesExpanded by remember(editTaskId) { mutableStateOf(false) }
 
     var selectedPriority by remember(editTaskId) {
         mutableStateOf(initialValues.selectedPriority)
     }
     var selectedDueEpochDay by remember(editTaskId, initialDueDateEpochDay) {
-        mutableStateOf(initialValues.resolvedInitialDueDay)
+        mutableLongStateOf(initialValues.resolvedInitialDueDay)
     }
     var calendarExpanded by remember(editTaskId) { mutableStateOf(false) }
     var displayedMonthOffset by remember(editTaskId, initialValues.initialMonthOffset) {
         mutableIntStateOf(initialValues.initialMonthOffset)
     }
-    var deadlineTime by remember(editTaskId) { mutableStateOf(initialValues.deadlineTime) }
+
+    var useTimeRange by remember(editTaskId) { mutableStateOf(initialValues.useTimeRange) }
+    var startTime by remember(editTaskId) { mutableStateOf(initialValues.startTime) }
+    var endTime by remember(editTaskId) { mutableStateOf(initialValues.endTime) }
+
+    val effectiveDeadlineTime = remember(useTimeRange, startTime, endTime) {
+        TaskDocument.formatTimeRangeValue(
+            startTime = if (useTimeRange) startTime else "",
+            endTime = endTime
+        )
+    }
 
     var requiresPhoto by remember(editTaskId) { mutableStateOf(initialValues.requiresPhoto) }
     var minPhotoCountText by remember(editTaskId) { mutableStateOf(initialValues.minPhotoCountText) }
@@ -329,7 +376,7 @@ fun CreateTaskDialog(
         mutableStateListOf<SubtaskItem>().apply { addAll(initialValues.initialEditSubtasks) }
     }
     var draftItemTitle by remember(editTaskId) { mutableStateOf("") }
-    var draftItemVolText by remember(editTaskId) { mutableStateOf("10") }
+    var draftItemVolText by remember(editTaskId) { mutableStateOf("1") }
     var draftItemUnit by remember(editTaskId) { mutableStateOf("шт") }
     var draftUnitMenuExpanded by remember(editTaskId) { mutableStateOf(false) }
 
@@ -345,7 +392,6 @@ fun CreateTaskDialog(
     }
     var customUnitText by remember(editTaskId) { mutableStateOf(initialValues.customUnitText) }
 
-    var activeSection by remember(editTaskId) { mutableStateOf<CreateSheetSection?>(null) }
     var requiresApproval by remember(editTaskId) { mutableStateOf(initialValues.requiresApproval) }
     var selectedRecurrence by remember(editTaskId) {
         mutableStateOf(initialValues.selectedRecurrence)
@@ -353,6 +399,48 @@ fun CreateTaskDialog(
     var applyToFutureSeries by remember(editTaskId) { mutableStateOf(false) }
     var geoLocation by remember(editTaskId) { mutableStateOf(initialValues.geoLocation) }
     var showMoreOptions by remember(editTaskId) { mutableStateOf(initialValues.showMoreOptions) }
+    var showDiscardConfirmDialog by remember { mutableStateOf(false) }
+
+    val hasUnsavedUserChanges = remember(
+        title,
+        description,
+        draftChecklistItems.size,
+        draftItemTitle,
+        targetVolumeText,
+        isEditMode
+    ) {
+        if (isEditMode) {
+            title != initialValues.title ||
+                description != initialValues.description ||
+                draftChecklistItems.size != initialValues.initialEditSubtasks.size ||
+                draftItemTitle.isNotBlank()
+        } else {
+            title.isNotBlank() ||
+                description.isNotBlank() ||
+                draftChecklistItems.isNotEmpty() ||
+                draftItemTitle.isNotBlank() ||
+                targetVolumeText.isNotBlank()
+        }
+    }
+
+    val requestSafeDismiss: () -> Unit = {
+        if (hasUnsavedUserChanges) {
+            showDiscardConfirmDialog = true
+        } else {
+            onDismiss()
+        }
+    }
+
+    val handleBackNavigation: () -> Unit = {
+        when {
+            draftUnitMenuExpanded -> draftUnitMenuExpanded = false
+            calendarExpanded -> calendarExpanded = false
+            assigneesExpanded -> assigneesExpanded = false
+            showMoreOptions -> showMoreOptions = false
+            hasUnsavedUserChanges -> showDiscardConfirmDialog = true
+            else -> onDismiss()
+        }
+    }
 
     val formScrollState = rememberScrollState()
 
@@ -381,7 +469,9 @@ fun CreateTaskDialog(
             }
         }
 
-        val fallbackTitle = description.lines().map { it.trim() }.firstOrNull { it.isNotBlank() } ?: ""
+        val fallbackTitle = description.lines().map { it.trim() }.firstOrNull { it.isNotBlank() }
+            ?: pendingDraftSubtasks.firstOrNull()?.title
+            ?: ""
         val effectiveTitle = title.trim()
             .ifBlank { fallbackTitle }
             .ifBlank { "Задание — $assigneeLabel (${ReportDocumentGenerator.formatEpochDay(dueDay)})" }
@@ -414,7 +504,7 @@ fun CreateTaskDialog(
                 customAssigneeName = if (useCustomAssigneeName) customAssigneeName.trim() else "",
                 priority = selectedPriority,
                 dueDateEpochDay = dueDay,
-                deadlineTime = deadlineTime.ifBlank { "18:00" },
+                deadlineTime = effectiveDeadlineTime.ifBlank { "18:00" },
                 requiresPhotoReport = requiresPhoto,
                 minPhotoCount = if (requiresPhoto) resolvedMinPhotos else 0,
                 requiresApproval = requiresApproval,
@@ -431,24 +521,13 @@ fun CreateTaskDialog(
     }
 
     val softFieldBg = MaterialTheme.colorScheme.surfaceVariant.copy(
-        alpha = if (tokens.isDark) 0.40f else 0.50f
+        alpha = if (tokens.isDark) 0.42f else 0.52f
     )
     val softPanelBg = MaterialTheme.colorScheme.surfaceVariant.copy(
-        alpha = if (tokens.isDark) 0.24f else 0.34f
+        alpha = if (tokens.isDark) 0.25f else 0.35f
     )
 
-    val dueChipLabel = remember(selectedDueEpochDay, currentEpochDay, deadlineTime, selectedRecurrence) {
-        val dayPart = when (selectedDueEpochDay) {
-            currentEpochDay -> "Сегодня"
-            currentEpochDay + 1L -> "Завтра"
-            currentEpochDay - 1L -> "Вчера"
-            else -> ReportDocumentGenerator.formatEpochDay(selectedDueEpochDay).take(5)
-        }
-        val base = "$dayPart, ${deadlineTime.ifBlank { "18:00" }}"
-        if (selectedRecurrence != RecurrenceRule.NONE) "$base · ${selectedRecurrence.titleRu}" else base
-    }
-
-    val assigneeChipLabel = remember(
+    val assigneeSummaryLabel = remember(
         activeEmployee,
         useCustomAssigneeName,
         customAssigneeName,
@@ -456,188 +535,496 @@ fun CreateTaskDialog(
     ) {
         when {
             !activeEmployee.role.canAssignToOtherEmployees() -> "Я (${activeEmployee.shortName})"
-            useCustomAssigneeName && customAssigneeName.isNotBlank() -> customAssigneeName.trim().take(18)
-            selectedAssignees.size > 1 -> "Исполнители (${selectedAssignees.size})"
-            else -> selectedAssignee.shortName
+            useCustomAssigneeName && customAssigneeName.isNotBlank() -> customAssigneeName.trim()
+            selectedAssignees.size > 1 -> "${selectedAssignees.joinToString(", ") { it.shortName }} (${selectedAssignees.size})"
+            else -> "${selectedAssignee.fullName} • ${selectedAssignee.position.ifBlank { selectedAssignee.role.titleRu }}"
         }
     }
 
-    val photoChipLabel = remember(requiresPhoto, minPhotoCountText) {
-        if (requiresPhoto) "${minPhotoCountText.ifBlank { "1" }} фото" else "Без фото"
-    }
-
-    val workScopeChipLabel = remember(
-        draftChecklistItems.size,
-        draftItemTitle,
-        hasVolumeRequirement,
-        targetVolumeText,
-        selectedUnit,
-        isCustomUnitSelected,
-        customUnitText
+    Dialog(
+        onDismissRequest = handleBackNavigation,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            dismissOnClickOutside = false,
+            dismissOnBackPress = true,
+            decorFitsSystemWindows = false
+        )
     ) {
-        val stagesCount = draftChecklistItems.size + if (draftItemTitle.isNotBlank()) 1 else 0
-        when {
-            stagesCount > 0 -> "Этапы ($stagesCount)"
-            hasVolumeRequirement && targetVolumeText.isNotBlank() -> {
-                val u = if (isCustomUnitSelected) customUnitText.ifBlank { "шт" } else selectedUnit
-                "$targetVolumeText $u"
-            }
-            else -> "+ Объём / этапы"
+        BackHandler(enabled = true) {
+            handleBackNavigation()
         }
-    }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-        containerColor = MaterialTheme.colorScheme.surface,
-        tonalElevation = 2.dp,
-        dragHandle = {
-            BottomSheetDefaults.DragHandle(
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.28f)
-            )
-        }
-    ) {
-        Column(
+        BoxWithConstraints(
             modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(max = 680.dp)
-                .imePadding()
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.52f))
+                .statusBarsPadding()
+                .imePadding(),
+            contentAlignment = Alignment.BottomCenter
         ) {
-            Row(
+            val cardMaxHeight = if (constraints.hasBoundedHeight) {
+                (maxHeight * 0.96f).coerceAtLeast(420.dp)
+            } else {
+                760.dp
+            }
+
+            Surface(
+                shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 3.dp,
+                shadowElevation = 12.dp,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 20.dp, end = 12.dp, bottom = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                    .heightIn(max = cardMaxHeight)
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = if (isEditMode) "Редактировать задачу" else "Новая задача",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    if (activeEmployee.siteName.isNotBlank()) {
-                        Text(
-                            text = activeEmployee.siteName,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-                IconButton(
-                    onClick = onDismiss,
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Close,
-                        contentDescription = "Закрыть",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-            }
-
-            Column(
-                modifier = Modifier
-                    .weight(1f, fill = false)
-                    .verticalScroll(formScrollState)
-                    .padding(horizontal = 20.dp, vertical = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                TextField(
-                    value = title,
-                    onValueChange = { title = it },
-                    placeholder = {
-                        Text(
-                            text = "Что нужно сделать?",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
-                        )
-                    },
-                    textStyle = MaterialTheme.typography.titleMedium.copy(
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    ),
-                    maxLines = 3,
-                    shape = RoundedCornerShape(14.dp),
-                    colors = TextFieldDefaults.colors(
-                        focusedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.07f),
-                        unfocusedContainerColor = softFieldBg,
-                        focusedIndicatorColor = Color.Transparent,
-                        unfocusedIndicatorColor = Color.Transparent,
-                        disabledIndicatorColor = Color.Transparent
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("create_task_title_input")
-                )
-
-                CreateTaskQuickChipsRow(
-                    activeEmployee = activeEmployee,
-                    activeSection = activeSection,
-                    selectedAssigneesCount = selectedAssignees.size,
-                    assigneeChipLabel = assigneeChipLabel,
-                    dueChipLabel = dueChipLabel,
-                    requiresPhoto = requiresPhoto,
-                    photoChipLabel = photoChipLabel,
-                    hasScopeData = draftChecklistItems.isNotEmpty() || (hasVolumeRequirement && targetVolumeText.isNotBlank()),
-                    workScopeChipLabel = workScopeChipLabel,
-                    softFieldBg = softFieldBg,
-                    onSelectSection = { section ->
-                        activeSection = if (activeSection == section) null else section
-                    }
-                )
-
-                AnimatedVisibility(visible = activeSection != null) {
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = softPanelBg,
-                        modifier = Modifier.fillMaxWidth()
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    // =========================================================================
+                    // ШАПКА КАРТОЧКИ ПОСТАНОВКИ ЗАДАЧИ (БЕЗ СВАЙП-СБРОСА)
+                    // =========================================================================
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 20.dp, end = 12.dp, top = 14.dp, bottom = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        when (activeSection) {
-                            CreateSheetSection.ASSIGNEES -> CreateTaskAssigneesPanel(
-                                activeEmployee = activeEmployee,
-                                assignees = assignees,
-                                selectedAssigneesCount = selectedAssignees.size,
-                                selectedAssigneeIds = selectedAssigneeIds,
-                                useCustomAssigneeName = useCustomAssigneeName,
-                                onToggleCustomAssigneeName = { useCustomAssigneeName = it },
-                                customAssigneeName = customAssigneeName,
-                                onCustomAssigneeNameChange = { customAssigneeName = it },
-                                itrAssigneeFilterBySubdivision = itrAssigneeFilterBySubdivision,
-                                onItrFilterChange = { itrAssigneeFilterBySubdivision = it },
-                                assigneeSearchQuery = assigneeSearchQuery,
-                                onAssigneeSearchQueryChange = { assigneeSearchQuery = it }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = if (isEditMode) "Редактирование задания" else "Постановка задачи",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                                ) {
+                                    Text(
+                                        text = "Защита от сброса",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
+                            val subtitleText = buildString {
+                                if (activeEmployee.siteName.isNotBlank()) {
+                                    append(activeEmployee.siteName)
+                                    append(" • ")
+                                }
+                                append(ReportDocumentGenerator.formatEpochDay(selectedDueEpochDay))
+                                append(" • ")
+                                append(if (useTimeRange) "с $startTime до $endTime" else "до $endTime")
+                            }
+                            Text(
+                                text = subtitleText,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
+                        }
+                        IconButton(
+                            onClick = requestSafeDismiss,
+                            modifier = Modifier
+                                .size(42.dp)
+                                .clip(CircleShape)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Закрыть",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
 
-                            CreateSheetSection.DEADLINE -> CreateTaskDeadlinePanel(
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
+
+                    // =========================================================================
+                    // ОСНОВНАЯ ПРОКРУЧИВАЕМАЯ ФОРМА ЗАДАНИЯ
+                    // =========================================================================
+                    Column(
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .verticalScroll(formScrollState)
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        // ---------------------------------------------------------------------
+                        // БЛОК 1. НАИМЕНОВАНИЕ РАБОТ И ПРИОРИТЕТ
+                        // ---------------------------------------------------------------------
+                        TextField(
+                            value = title,
+                            onValueChange = { title = it },
+                            placeholder = {
+                                Text(
+                                    text = "Что нужно сделать? (наименование задачи)",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                                )
+                            },
+                            textStyle = MaterialTheme.typography.titleMedium.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            ),
+                            minLines = 2,
+                            maxLines = 4,
+                            shape = RoundedCornerShape(14.dp),
+                            colors = TextFieldDefaults.colors(
+                                focusedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
+                                unfocusedContainerColor = softFieldBg,
+                                focusedIndicatorColor = Color.Transparent,
+                                unfocusedIndicatorColor = Color.Transparent,
+                                disabledIndicatorColor = Color.Transparent
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("create_task_title_input")
+                        )
+
+                        // Компактная полоса приоритета сразу под названием
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            TaskPriority.entries.forEach { prio ->
+                                val isSel = selectedPriority == prio
+                                val pColor = priorityColor(prio)
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (isSel) pColor.copy(alpha = 0.16f) else softPanelBg,
+                                    border = BorderStroke(
+                                        width = if (isSel) 1.5.dp else 1.dp,
+                                        color = if (isSel) pColor else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                                    ),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable { selectedPriority = prio }
+                                        .testTag("priority_chip_${prio.code}")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(vertical = 6.dp, horizontal = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(7.dp)
+                                                .clip(CircleShape)
+                                                .background(pColor)
+                                        )
+                                        Text(
+                                            text = prio.titleRu,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (isSel) pColor else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // ---------------------------------------------------------------------
+                        // БЛОК 2. ИСПОЛНИТЕЛЬ (СВОРАЧИВАЕМЫЙ ПО КЛИКУ ИЛИ КНОПКОЙ «НАЗАД»)
+                        // ---------------------------------------------------------------------
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = softPanelBg,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .clickable {
+                                            if (activeEmployee.role.canAssignToOtherEmployees()) {
+                                                assigneesExpanded = !assigneesExpanded
+                                            }
+                                        }
+                                        .padding(horizontal = 14.dp, vertical = 12.dp)
+                                        .testTag(
+                                            if (activeEmployee.role.canAssignToOtherEmployees()) {
+                                                "assignee_dropdown_field"
+                                            } else {
+                                                "self_assignee_readonly_card"
+                                            }
+                                        ),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                                            modifier = Modifier.size(34.dp)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = if (selectedAssignees.size > 1) Icons.Default.Group else Icons.Default.Person,
+                                                    contentDescription = "Исполнитель",
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        }
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Ответственный исполнитель",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            Text(
+                                                text = assigneeSummaryLabel,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                    if (activeEmployee.role.canAssignToOtherEmployees()) {
+                                        Surface(
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                            ) {
+                                                Text(
+                                                    text = if (assigneesExpanded) "Готово" else "Выбрать",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.primary
+                                                )
+                                                Icon(
+                                                    imageVector = if (assigneesExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                AnimatedVisibility(visible = assigneesExpanded) {
+                                    CreateTaskAssigneesPanel(
+                                        activeEmployee = activeEmployee,
+                                        assignees = assignees,
+                                        selectedAssigneesCount = selectedAssignees.size,
+                                        selectedAssigneeIds = selectedAssigneeIds,
+                                        useCustomAssigneeName = useCustomAssigneeName,
+                                        onToggleCustomAssigneeName = { useCustomAssigneeName = it },
+                                        customAssigneeName = customAssigneeName,
+                                        onCustomAssigneeNameChange = { customAssigneeName = it },
+                                        itrAssigneeFilterBySubdivision = itrAssigneeFilterBySubdivision,
+                                        onItrFilterChange = { itrAssigneeFilterBySubdivision = it },
+                                        assigneeSearchQuery = assigneeSearchQuery,
+                                        onAssigneeSearchQueryChange = { assigneeSearchQuery = it }
+                                    )
+                                }
+                            }
+                        }
+
+                        // ---------------------------------------------------------------------
+                        // БЛОК 3. ДАТА И ВРЕМЯ ВЫПОЛНЕНИЯ («СО СКОЛЬКИ ДО СКОЛЬКИ»)
+                        // ---------------------------------------------------------------------
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = softPanelBg,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            CreateTaskDeadlineAndTimeRangePanel(
                                 currentEpochDay = currentEpochDay,
                                 existingTasks = existingTasks,
                                 selectedDueEpochDay = selectedDueEpochDay,
                                 onSelectDueEpochDay = { selectedDueEpochDay = it },
-                                deadlineTime = deadlineTime,
-                                onDeadlineTimeChange = { deadlineTime = it },
+                                useTimeRange = useTimeRange,
+                                onUseTimeRangeChange = { useTimeRange = it },
+                                startTime = startTime,
+                                onStartTimeChange = { startTime = it },
+                                endTime = endTime,
+                                onEndTimeChange = { endTime = it },
                                 calendarExpanded = calendarExpanded,
                                 onToggleCalendar = { calendarExpanded = !calendarExpanded },
                                 displayedMonthOffset = displayedMonthOffset,
-                                onChangeMonthOffset = { displayedMonthOffset += it }
-                            )
-
-                            CreateSheetSection.PHOTO -> CreateTaskPhotoPanel(
-                                requiresPhoto = requiresPhoto,
-                                onRequiresPhotoChange = { requiresPhoto = it },
-                                minPhotoCountText = minPhotoCountText,
-                                onMinPhotoCountTextChange = { minPhotoCountText = it },
+                                onChangeMonthOffset = { displayedMonthOffset += it },
                                 softFieldBg = softFieldBg
                             )
+                        }
 
-                            CreateSheetSection.WORK_SCOPE -> CreateTaskWorkScopePanel(
+                        // ---------------------------------------------------------------------
+                        // БЛОК 4. ПРЯМОЕ УПРАВЛЕНИЕ ФОТООТЧЁТОМ (В 1 КАСАНИЕ БЕЗ ПОДМЕНЮ!)
+                        // ---------------------------------------------------------------------
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = softPanelBg,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = if (requiresPhoto) {
+                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.12f)
+                                            },
+                                            modifier = Modifier.size(34.dp)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = Icons.Default.PhotoCamera,
+                                                    contentDescription = "Фотоотчёт",
+                                                    tint = if (requiresPhoto) {
+                                                        MaterialTheme.colorScheme.primary
+                                                    } else {
+                                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                                    },
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        }
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Фото для отчёта",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Text(
+                                                text = if (requiresPhoto) {
+                                                    "Обязательно (мин. ${minPhotoCountText.ifBlank { "1" }} фото)"
+                                                } else {
+                                                    "Отключено — сдача без фото"
+                                                },
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (requiresPhoto) {
+                                                    MaterialTheme.colorScheme.primary
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                                }
+                                            )
+                                        }
+                                    }
+
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        if (requiresPhoto) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .background(MaterialTheme.colorScheme.surface)
+                                                    .padding(horizontal = 6.dp, vertical = 4.dp)
+                                            ) {
+                                                Surface(
+                                                    shape = CircleShape,
+                                                    color = softFieldBg,
+                                                    modifier = Modifier
+                                                        .size(28.dp)
+                                                        .clip(CircleShape)
+                                                        .clickable {
+                                                            val cur = minPhotoCountText.toIntOrNull() ?: 1
+                                                            minPhotoCountText = (cur - 1).coerceAtLeast(1).toString()
+                                                        }
+                                                ) {
+                                                    Box(contentAlignment = Alignment.Center) {
+                                                        Icon(
+                                                            Icons.Default.Remove,
+                                                            contentDescription = "Меньше фото",
+                                                            modifier = Modifier.size(14.dp)
+                                                        )
+                                                    }
+                                                }
+                                                BasicTextField(
+                                                    value = minPhotoCountText,
+                                                    onValueChange = { valDigits ->
+                                                        minPhotoCountText = valDigits.filter { it.isDigit() }.take(2)
+                                                    },
+                                                    singleLine = true,
+                                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                                    textStyle = MaterialTheme.typography.labelLarge.copy(
+                                                        fontWeight = FontWeight.Bold,
+                                                        textAlign = TextAlign.Center,
+                                                        color = MaterialTheme.colorScheme.onSurface
+                                                    ),
+                                                    modifier = Modifier
+                                                        .width(28.dp)
+                                                        .testTag("min_photo_manual_input")
+                                                )
+                                                Surface(
+                                                    shape = CircleShape,
+                                                    color = softFieldBg,
+                                                    modifier = Modifier
+                                                        .size(28.dp)
+                                                        .clip(CircleShape)
+                                                        .clickable {
+                                                            val cur = minPhotoCountText.toIntOrNull() ?: 1
+                                                            minPhotoCountText = (cur + 1).coerceAtMost(99).toString()
+                                                        }
+                                                ) {
+                                                    Box(contentAlignment = Alignment.Center) {
+                                                        Icon(
+                                                            Icons.Default.Add,
+                                                            contentDescription = "Больше фото",
+                                                            modifier = Modifier.size(14.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        Switch(
+                                            checked = requiresPhoto,
+                                            onCheckedChange = { requiresPhoto = it },
+                                            modifier = Modifier.testTag("create_task_requires_photo_switch")
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // ---------------------------------------------------------------------
+                        // БЛОК 5. ЯВНЫЙ БЛОК «КОНТРОЛЬНЫЙ ЧЕК-ЛИСТ И ОБЪЁМ РАБОТ»
+                        // ---------------------------------------------------------------------
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = softPanelBg,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            CreateTaskWorkScopePanel(
                                 hasVolumeRequirement = hasVolumeRequirement,
                                 onHasVolumeRequirementChange = { hasVolumeRequirement = it },
                                 draftChecklistItems = draftChecklistItems,
@@ -659,310 +1046,176 @@ fun CreateTaskDialog(
                                 },
                                 softFieldBg = softFieldBg
                             )
-
-                            null -> Unit
                         }
-                    }
-                }
 
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable { showMoreOptions = !showMoreOptions }
-                        .padding(horizontal = 4.dp, vertical = 10.dp)
-                        .testTag("toggle_advanced_options_button"),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+                        // ---------------------------------------------------------------------
+                        // БЛОК 6. ДОПОЛНИТЕЛЬНЫЕ ПАРАМЕТРЫ (ОПИСАНИЕ, УЧАСТОК, ПОВТОР, ПРИЁМКА)
+                        // ---------------------------------------------------------------------
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = softPanelBg,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .clickable { showMoreOptions = !showMoreOptions }
+                                        .padding(horizontal = 14.dp, vertical = 12.dp)
+                                        .testTag("toggle_advanced_options_button"),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Tune,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Column {
+                                            Text(
+                                                text = "Описание, участок, повтор и приёмка",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            val advancedSummary = buildList {
+                                                if (description.isNotBlank()) add("есть описание")
+                                                if (geoLocation.isNotBlank()) add(geoLocation)
+                                                if (selectedRecurrence != RecurrenceRule.NONE) add(selectedRecurrence.titleRu.lowercase())
+                                                if (!requiresApproval) add("без приёмки") else add("с приёмкой")
+                                            }.joinToString(" · ")
+                                            Text(
+                                                text = advancedSummary,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                    Icon(
+                                        imageVector = if (showMoreOptions) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+
+                                AnimatedVisibility(visible = showMoreOptions) {
+                                    CreateTaskMoreOptionsPanel(
+                                        description = description,
+                                        onDescriptionChange = { description = it },
+                                        geoLocation = geoLocation,
+                                        onGeoLocationChange = { geoLocation = it },
+                                        selectedPriority = selectedPriority,
+                                        onSelectPriority = { selectedPriority = it },
+                                        selectedRecurrence = selectedRecurrence,
+                                        onSelectRecurrence = { selectedRecurrence = it },
+                                        selectedDueEpochDay = selectedDueEpochDay,
+                                        isEditMode = isEditMode,
+                                        hasRecurrenceSeries = initialValues.hasRecurrenceSeries,
+                                        applyToFutureSeries = applyToFutureSeries,
+                                        onApplyToFutureSeriesChange = { applyToFutureSeries = it },
+                                        requiresApproval = requiresApproval,
+                                        onRequiresApprovalChange = { requiresApproval = it },
+                                        softPanelBg = Color.Transparent
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(4.dp))
+                    }
+
+                    // =========================================================================
+                    // ЗАКРЕПЛЁННАЯ НИЖНЯЯ ПАНЕЛЬ КНОПОК
+                    // =========================================================================
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Tune,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Column {
+                        OutlinedButton(
+                            onClick = requestSafeDismiss,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(0.9f)
+                                .height(50.dp)
+                        ) {
                             Text(
-                                text = "Ещё параметры",
+                                text = "Отмена",
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            val advancedSummary = buildList {
-                                if (description.isNotBlank()) add("есть примечание")
-                                if (selectedPriority != TaskPriority.MEDIUM) add(selectedPriority.titleRu.lowercase())
-                                if (selectedRecurrence != RecurrenceRule.NONE) add(selectedRecurrence.titleRu.lowercase())
-                                if (!requiresApproval) add("без приёмки")
-                            }.joinToString(" · ").ifBlank { "Описание, приоритет, участок, повтор" }
+                        }
+
+                        Button(
+                            onClick = saveTaskAction,
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
+                            ),
+                            modifier = Modifier
+                                .weight(1.75f)
+                                .height(50.dp)
+                                .testTag("confirm_create_task_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Check,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = advancedSummary,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                text = if (isEditMode) "Сохранить изменения" else "Поставить задачу",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold
                             )
                         }
                     }
-                    Icon(
-                        imageVector = if (showMoreOptions) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-
-                AnimatedVisibility(visible = showMoreOptions) {
-                    CreateTaskMoreOptionsPanel(
-                        description = description,
-                        onDescriptionChange = { description = it },
-                        geoLocation = geoLocation,
-                        onGeoLocationChange = { geoLocation = it },
-                        selectedPriority = selectedPriority,
-                        onSelectPriority = { selectedPriority = it },
-                        selectedRecurrence = selectedRecurrence,
-                        onSelectRecurrence = { selectedRecurrence = it },
-                        selectedDueEpochDay = selectedDueEpochDay,
-                        isEditMode = isEditMode,
-                        hasRecurrenceSeries = initialValues.hasRecurrenceSeries,
-                        applyToFutureSeries = applyToFutureSeries,
-                        onApplyToFutureSeriesChange = { applyToFutureSeries = it },
-                        requiresApproval = requiresApproval,
-                        onRequiresApprovalChange = { requiresApproval = it },
-                        softPanelBg = softPanelBg
-                    )
-                }
-                Spacer(modifier = Modifier.height(6.dp))
-            }
-
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 20.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                TextButton(
-                    onClick = onDismiss,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .weight(0.9f)
-                        .height(50.dp)
-                ) {
-                    Text(
-                        text = "Отмена",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-
-                Button(
-                    onClick = saveTaskAction,
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary
-                    ),
-                    modifier = Modifier
-                        .weight(1.7f)
-                        .height(50.dp)
-                        .testTag("confirm_create_task_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Check,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = if (isEditMode) "Сохранить изменения" else "Поставить задачу",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold
-                    )
                 }
             }
         }
     }
-}
 
-@Composable
-private fun CreateTaskQuickChipsRow(
-    activeEmployee: CorporateEmployee,
-    activeSection: CreateSheetSection?,
-    selectedAssigneesCount: Int,
-    assigneeChipLabel: String,
-    dueChipLabel: String,
-    requiresPhoto: Boolean,
-    photoChipLabel: String,
-    hasScopeData: Boolean,
-    workScopeChipLabel: String,
-    softFieldBg: Color,
-    onSelectSection: (CreateSheetSection) -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        val assigneeChipActive = activeSection == CreateSheetSection.ASSIGNEES
-        Surface(
-            shape = RoundedCornerShape(50),
-            color = if (assigneeChipActive) {
-                MaterialTheme.colorScheme.primary
-            } else {
-                MaterialTheme.colorScheme.primary.copy(alpha = 0.11f)
+    if (showDiscardConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { showDiscardConfirmDialog = false },
+            title = { Text("Закрыть создание задачи?") },
+            text = {
+                Text("Введённые данные по задаче и пункты чек-листа не сохранены. Продолжить заполнение или сбросить черновик?")
             },
-            modifier = Modifier
-                .heightIn(min = 38.dp)
-                .clip(RoundedCornerShape(50))
-                .clickable { onSelectSection(CreateSheetSection.ASSIGNEES) }
-                .testTag(
-                    if (activeEmployee.role.canAssignToOtherEmployees()) {
-                        "assignee_dropdown_field"
-                    } else {
-                        "self_assignee_readonly_card"
-                    }
-                )
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Icon(
-                    imageVector = if (selectedAssigneesCount > 1) Icons.Default.Group else Icons.Default.Person,
-                    contentDescription = "Исполнитель",
-                    tint = if (assigneeChipActive) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(16.dp)
-                )
-                Text(
-                    text = assigneeChipLabel,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = if (assigneeChipActive) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary
-                )
-            }
-        }
-
-        val deadlineChipActive = activeSection == CreateSheetSection.DEADLINE
-        Surface(
-            shape = RoundedCornerShape(50),
-            color = if (deadlineChipActive) MaterialTheme.colorScheme.primary else softFieldBg,
-            modifier = Modifier
-                .heightIn(min = 38.dp)
-                .clip(RoundedCornerShape(50))
-                .clickable { onSelectSection(CreateSheetSection.DEADLINE) }
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Event,
-                    contentDescription = "Срок",
-                    tint = if (deadlineChipActive) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(16.dp)
-                )
-                Text(
-                    text = dueChipLabel,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Medium,
-                    color = if (deadlineChipActive) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
-                )
-            }
-        }
-
-        val photoChipActive = activeSection == CreateSheetSection.PHOTO
-        Surface(
-            shape = RoundedCornerShape(50),
-            color = when {
-                photoChipActive -> MaterialTheme.colorScheme.primary
-                requiresPhoto -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f)
-                else -> softFieldBg
+            confirmButton = {
+                Button(
+                    onClick = { showDiscardConfirmDialog = false }
+                ) {
+                    Text("Продолжить заполнение")
+                }
             },
-            modifier = Modifier
-                .heightIn(min = 38.dp)
-                .clip(RoundedCornerShape(50))
-                .clickable { onSelectSection(CreateSheetSection.PHOTO) }
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.PhotoCamera,
-                    contentDescription = "Фотоотчёт",
-                    tint = when {
-                        photoChipActive -> MaterialTheme.colorScheme.onPrimary
-                        requiresPhoto -> MaterialTheme.colorScheme.onSecondaryContainer
-                        else -> MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                    modifier = Modifier.size(16.dp)
-                )
-                Text(
-                    text = photoChipLabel,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Medium,
-                    color = when {
-                        photoChipActive -> MaterialTheme.colorScheme.onPrimary
-                        requiresPhoto -> MaterialTheme.colorScheme.onSecondaryContainer
-                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showDiscardConfirmDialog = false
+                        onDismiss()
                     }
-                )
+                ) {
+                    Text("Сбросить и выйти", color = MaterialTheme.colorScheme.error)
+                }
             }
-        }
-
-        val scopeChipActive = activeSection == CreateSheetSection.WORK_SCOPE
-        Surface(
-            shape = RoundedCornerShape(50),
-            color = when {
-                scopeChipActive -> MaterialTheme.colorScheme.primary
-                hasScopeData -> MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.72f)
-                else -> softFieldBg
-            },
-            modifier = Modifier
-                .heightIn(min = 38.dp)
-                .clip(RoundedCornerShape(50))
-                .clickable { onSelectSection(CreateSheetSection.WORK_SCOPE) }
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.FormatListBulleted,
-                    contentDescription = "Этапы и объём",
-                    tint = when {
-                        scopeChipActive -> MaterialTheme.colorScheme.onPrimary
-                        hasScopeData -> MaterialTheme.colorScheme.onTertiaryContainer
-                        else -> MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                    modifier = Modifier.size(16.dp)
-                )
-                Text(
-                    text = workScopeChipLabel,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Medium,
-                    color = when {
-                        scopeChipActive -> MaterialTheme.colorScheme.onPrimary
-                        hasScopeData -> MaterialTheme.colorScheme.onTertiaryContainer
-                        else -> MaterialTheme.colorScheme.onSurface
-                    }
-                )
-            }
-        }
+        )
     }
 }
 
@@ -982,9 +1235,12 @@ private fun CreateTaskAssigneesPanel(
     onAssigneeSearchQueryChange: (String) -> Unit
 ) {
     Column(
-        modifier = Modifier.padding(14.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
         if (!activeEmployee.role.canAssignToOtherEmployees()) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -1016,11 +1272,11 @@ private fun CreateTaskAssigneesPanel(
             ) {
                 Text(
                     text = if (selectedAssigneesCount > 1) {
-                        "Выбрано: $selectedAssigneesCount"
+                        "Выбрано сотрудников: $selectedAssigneesCount"
                     } else {
-                        "Исполнители"
+                        "Выберите одного или нескольких"
                     },
-                    style = MaterialTheme.typography.labelLarge,
+                    style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold
                 )
                 Row(
@@ -1058,7 +1314,7 @@ private fun CreateTaskAssigneesPanel(
                             .testTag(if (useCustomAssigneeName) "assignee_mode_dropdown_chip" else "custom_assignee_chip")
                     ) {
                         Text(
-                            text = if (useCustomAssigneeName) "Из списка" else "+ ФИО",
+                            text = if (useCustomAssigneeName) "Из списка" else "+ ФИО вручную",
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -1104,11 +1360,11 @@ private fun CreateTaskAssigneesPanel(
                         .testTag("custom_assignee_name_input")
                 )
             } else {
-                if (assignees.size > 5) {
+                if (assignees.size > 4) {
                     TextField(
                         value = assigneeSearchQuery,
                         onValueChange = onAssigneeSearchQueryChange,
-                        placeholder = { Text("Поиск сотрудника...") },
+                        placeholder = { Text("Поиск сотрудника по ФИО или должности...") },
                         leadingIcon = {
                             Icon(
                                 imageVector = Icons.Default.Search,
@@ -1138,7 +1394,7 @@ private fun CreateTaskAssigneesPanel(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 190.dp)
+                        .heightIn(max = 200.dp)
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
@@ -1199,33 +1455,62 @@ private fun CreateTaskAssigneesPanel(
     }
 }
 
+/**
+ * Панель выбора даты и интервала времени выполнения задачи («со скольки до скольки»).
+ */
 @Composable
-private fun CreateTaskDeadlinePanel(
+private fun CreateTaskDeadlineAndTimeRangePanel(
     currentEpochDay: Long,
     existingTasks: List<TaskDocument>,
     selectedDueEpochDay: Long,
     onSelectDueEpochDay: (Long) -> Unit,
-    deadlineTime: String,
-    onDeadlineTimeChange: (String) -> Unit,
+    useTimeRange: Boolean,
+    onUseTimeRangeChange: (Boolean) -> Unit,
+    startTime: String,
+    onStartTimeChange: (String) -> Unit,
+    endTime: String,
+    onEndTimeChange: (String) -> Unit,
     calendarExpanded: Boolean,
     onToggleCalendar: () -> Unit,
     displayedMonthOffset: Int,
-    onChangeMonthOffset: (Int) -> Unit
+    onChangeMonthOffset: (Int) -> Unit,
+    softFieldBg: Color
 ) {
     Column(
         modifier = Modifier.padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        // 1. Заголовок даты + кнопка разворота полного месяца
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = ReportDocumentGenerator.formatEpochDay(selectedDueEpochDay),
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Bold
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Event,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp)
+                )
+                val dayRel = when (selectedDueEpochDay) {
+                    currentEpochDay -> "Сегодня"
+                    currentEpochDay + 1L -> "Завтра"
+                    else -> null
+                }
+                Text(
+                    text = buildString {
+                        append("Дата: ")
+                        append(ReportDocumentGenerator.formatEpochDay(selectedDueEpochDay))
+                        if (dayRel != null) append(" ($dayRel)")
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Bold
+                )
+            }
             TextButton(
                 onClick = onToggleCalendar,
                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
@@ -1240,13 +1525,14 @@ private fun CreateTaskDeadlinePanel(
                 )
                 Spacer(modifier = Modifier.width(4.dp))
                 Text(
-                    text = if (calendarExpanded) "Свернуть" else "Месяц",
+                    text = if (calendarExpanded) "Свернуть" else "Календарь",
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.SemiBold
                 )
             }
         }
 
+        // Горизонтальная лента дней
         val stripDays = remember(currentEpochDay) {
             (0L..10L).map { currentEpochDay + it }
         }
@@ -1281,7 +1567,7 @@ private fun CreateTaskDeadlinePanel(
                         .testTag("date_pill_$dayEpoch")
                 ) {
                     Column(
-                        modifier = Modifier.padding(vertical = 7.dp),
+                        modifier = Modifier.padding(vertical = 6.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
@@ -1310,43 +1596,6 @@ private fun CreateTaskDeadlinePanel(
                                 )
                         )
                     }
-                }
-            }
-        }
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                imageVector = Icons.Default.Schedule,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(16.dp)
-            )
-            val timePresets = remember(deadlineTime) {
-                (listOf("09:00", "12:00", "16:00", "18:00", "20:00") +
-                    listOfNotNull(deadlineTime.takeIf { it.isNotBlank() })).distinct()
-            }
-            timePresets.forEach { tPreset ->
-                val selTime = deadlineTime == tPreset
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = if (selTime) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .clickable { onDeadlineTimeChange(tPreset) }
-                ) {
-                    Text(
-                        text = tPreset,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = if (selTime) FontWeight.Bold else FontWeight.Medium,
-                        color = if (selTime) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                    )
                 }
             }
         }
@@ -1444,108 +1693,210 @@ private fun CreateTaskDeadlinePanel(
                 }
             }
         }
-    }
-}
 
-@Composable
-private fun CreateTaskPhotoPanel(
-    requiresPhoto: Boolean,
-    onRequiresPhotoChange: (Boolean) -> Unit,
-    minPhotoCountText: String,
-    onMinPhotoCountTextChange: (String) -> Unit,
-    softFieldBg: Color
-) {
-    Column(
-        modifier = Modifier.padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.22f))
+
+        // 2. Блок установки времени «со скольки до скольки» (интервал или дедлайн)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Обязательный фотоотчёт",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Schedule,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp)
                 )
                 Text(
-                    text = if (requiresPhoto) "Нужно приложить фото при сдаче" else "Сдача без обязательной фотофиксации",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    text = if (useTimeRange) "Время: с $startTime до $endTime" else "Срок: до $endTime",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
                 )
             }
-            Switch(checked = requiresPhoto, onCheckedChange = onRequiresPhotoChange)
+
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = MaterialTheme.colorScheme.surface
+            ) {
+                Row(modifier = Modifier.padding(2.dp)) {
+                    listOf(true to "С — До", false to "Только до").forEach { (isRangeMode, modeTitle) ->
+                        val active = useTimeRange == isRangeMode
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = if (active) MaterialTheme.colorScheme.primary else Color.Transparent,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable { onUseTimeRangeChange(isRangeMode) }
+                                .testTag(if (isRangeMode) "time_mode_range_chip" else "time_mode_deadline_chip")
+                        ) {
+                            Text(
+                                text = modeTitle,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                color = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+            }
         }
 
-        if (requiresPhoto) {
+        // Поля точной настройки времени «С (начало)» и «До (окончание)» с кнопками -30м / +30м
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (useTimeRange) {
+                TimeStepperBox(
+                    label = "Со скольки (с)",
+                    timeValue = startTime,
+                    onTimeChange = onStartTimeChange,
+                    fallbackTime = "08:00",
+                    softFieldBg = softFieldBg,
+                    inputTestTag = "create_task_start_time_input",
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            TimeStepperBox(
+                label = if (useTimeRange) "До скольки (до)" else "К какому времени (до)",
+                timeValue = endTime,
+                onTimeChange = onEndTimeChange,
+                fallbackTime = "18:00",
+                softFieldBg = softFieldBg,
+                inputTestTag = "create_task_end_time_input",
+                modifier = Modifier.weight(1f)
+            )
+        }
+
+        // Быстрые пресеты интервалов времени в 1 касание
+        val intervalPresets = remember {
+            listOf(
+                Triple("08:00", "17:00", "08:00–17:00"),
+                Triple("08:00", "18:00", "08:00–18:00"),
+                Triple("08:00", "12:00", "08:00–12:00"),
+                Triple("13:00", "17:00", "13:00–17:00"),
+                Triple("13:00", "14:00", "13:00–14:00"),
+                Triple("09:00", "18:00", "09:00–18:00")
+            )
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            intervalPresets.forEach { (pStart, pEnd, pLabel) ->
+                val isSelectedPreset = useTimeRange && startTime == pStart && endTime == pEnd
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = if (isSelectedPreset) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .clickable {
+                            onUseTimeRangeChange(true)
+                            onStartTimeChange(pStart)
+                            onEndTimeChange(pEnd)
+                        }
+                ) {
+                    Text(
+                        text = pLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = if (isSelectedPreset) FontWeight.Bold else FontWeight.Medium,
+                        color = if (isSelectedPreset) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TimeStepperBox(
+    label: String,
+    timeValue: String,
+    onTimeChange: (String) -> Unit,
+    fallbackTime: String,
+    softFieldBg: Color,
+    inputTestTag: String,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surface,
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(MaterialTheme.colorScheme.surface)
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "Минимум фото",
-                    style = MaterialTheme.typography.bodySmall,
-                    fontWeight = FontWeight.Medium
-                )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                Surface(
+                    shape = CircleShape,
+                    color = softFieldBg,
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .clickable {
+                            onTimeChange(shiftTimeByMinutes(timeValue, -30, fallbackTime))
+                        }
                 ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = softFieldBg,
-                        modifier = Modifier
-                            .size(32.dp)
-                            .clip(CircleShape)
-                            .clickable {
-                                val cur = minPhotoCountText.toIntOrNull() ?: 1
-                                onMinPhotoCountTextChange((cur - 1).coerceAtLeast(1).toString())
-                            }
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(Icons.Default.Remove, contentDescription = "Уменьшить", modifier = Modifier.size(16.dp))
-                        }
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(Icons.Default.Remove, contentDescription = "-30 мин", modifier = Modifier.size(14.dp))
                     }
-                    BasicTextField(
-                        value = minPhotoCountText,
-                        onValueChange = { valDigits ->
-                            onMinPhotoCountTextChange(valDigits.filter { it.isDigit() }.take(2))
-                        },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        textStyle = MaterialTheme.typography.titleSmall.copy(
-                            fontWeight = FontWeight.Bold,
-                            textAlign = TextAlign.Center,
-                            color = MaterialTheme.colorScheme.onSurface
-                        ),
-                        modifier = Modifier
-                            .width(40.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(softFieldBg)
-                            .padding(vertical = 6.dp)
-                            .testTag("min_photo_manual_input")
-                    )
-                    Surface(
-                        shape = CircleShape,
-                        color = softFieldBg,
-                        modifier = Modifier
-                            .size(32.dp)
-                            .clip(CircleShape)
-                            .clickable {
-                                val cur = minPhotoCountText.toIntOrNull() ?: 1
-                                onMinPhotoCountTextChange((cur + 1).coerceAtMost(99).toString())
-                            }
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(Icons.Default.Add, contentDescription = "Увеличить", modifier = Modifier.size(16.dp))
+                }
+
+                BasicTextField(
+                    value = timeValue,
+                    onValueChange = { raw ->
+                        val cleaned = raw.filter { it.isDigit() || it == ':' }.take(5)
+                        onTimeChange(cleaned)
+                    },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    textStyle = MaterialTheme.typography.titleSmall.copy(
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center,
+                        color = MaterialTheme.colorScheme.primary
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 4.dp)
+                        .testTag(inputTestTag)
+                )
+
+                Surface(
+                    shape = CircleShape,
+                    color = softFieldBg,
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .clickable {
+                            onTimeChange(shiftTimeByMinutes(timeValue, 30, fallbackTime))
                         }
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(Icons.Default.Add, contentDescription = "+30 мин", modifier = Modifier.size(14.dp))
                     }
                 }
             }
@@ -1553,6 +1904,9 @@ private fun CreateTaskPhotoPanel(
     }
 }
 
+/**
+ * Явный, всегда видимый блок «Контрольный чек-лист и объём работ» на главной карточке создания задания.
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CreateTaskWorkScopePanel(
@@ -1574,10 +1928,64 @@ private fun CreateTaskWorkScopePanel(
     onSelectStandardUnit: (String) -> Unit,
     softFieldBg: Color
 ) {
+    val addCurrentChecklistItem: () -> Unit = {
+        if (draftItemTitle.isNotBlank()) {
+            val v = (draftItemVolText.replace(",", ".").toDoubleOrNull() ?: 1.0).coerceAtLeast(0.1)
+            val u = draftItemUnit.trim().ifBlank { "шт" }
+            draftChecklistItems.add(
+                SubtaskItem(
+                    id = "sub_${System.currentTimeMillis()}_${draftChecklistItems.size + 1}",
+                    title = draftItemTitle.trim(),
+                    isDone = false,
+                    targetVolume = v,
+                    completedVolume = 0.0,
+                    unit = u
+                )
+            )
+            onDraftItemTitleChange("")
+        }
+    }
+
     Column(
         modifier = Modifier.padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.FormatListBulleted,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp)
+                )
+                Column {
+                    Text(
+                        text = "Контрольный чек-лист и объём",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = if (!hasVolumeRequirement) {
+                            if (draftChecklistItems.isEmpty()) "Добавьте контрольные пункты для проверки"
+                            else "Пунктов в чек-листе: ${draftChecklistItems.size}"
+                        } else {
+                            "Учёт по общему плановому объёму"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
         Surface(
             shape = RoundedCornerShape(10.dp),
             color = MaterialTheme.colorScheme.surface,
@@ -1589,7 +1997,7 @@ private fun CreateTaskWorkScopePanel(
                     .padding(3.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                listOf(false to "Этапы чек-листа", true to "Единый объём").forEach { (isSingleVol, label) ->
+                listOf(false to "Контрольный чек-лист", true to "Единый объём").forEach { (isSingleVol, label) ->
                     val sel = hasVolumeRequirement == isSingleVol
                     Surface(
                         shape = RoundedCornerShape(8.dp),
@@ -1617,6 +2025,7 @@ private fun CreateTaskWorkScopePanel(
         }
 
         if (!hasVolumeRequirement) {
+            // Список уже добавленных пунктов контрольного чек-листа
             draftChecklistItems.forEachIndexed { idx, item ->
                 var rowQtyText by remember(item.id) {
                     mutableStateOf(SubtaskItem.formatVolumeNumber(item.effectiveTargetVolume))
@@ -1723,7 +2132,7 @@ private fun CreateTaskWorkScopePanel(
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Close,
-                                contentDescription = "Удалить",
+                                contentDescription = "Удалить пункт",
                                 modifier = Modifier.size(15.dp)
                             )
                         }
@@ -1731,9 +2140,15 @@ private fun CreateTaskWorkScopePanel(
                 }
             }
 
+            // Поле ввода нового пункта контрольного чек-листа + кнопка добавления
             Surface(
-                shape = RoundedCornerShape(10.dp),
+                shape = RoundedCornerShape(12.dp),
                 color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(
+                    1.dp,
+                    if (draftItemTitle.isNotBlank()) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                ),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
@@ -1746,7 +2161,7 @@ private fun CreateTaskWorkScopePanel(
                     Box(modifier = Modifier.weight(1f)) {
                         if (draftItemTitle.isEmpty()) {
                             Text(
-                                text = "Название этапа...",
+                                text = "Новый пункт чек-листа (что проверить/сделать)...",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
                             )
@@ -1781,7 +2196,7 @@ private fun CreateTaskWorkScopePanel(
                                 color = MaterialTheme.colorScheme.onSurface
                             ),
                             modifier = Modifier
-                                .width(38.dp)
+                                .width(34.dp)
                                 .testTag("draft_subtask_volume_input")
                         )
                         Box {
@@ -1825,30 +2240,83 @@ private fun CreateTaskWorkScopePanel(
                 }
             }
 
-            TextButton(
-                onClick = {
-                    if (draftItemTitle.isNotBlank()) {
-                        val v = (draftItemVolText.replace(",", ".").toDoubleOrNull() ?: 1.0).coerceAtLeast(0.1)
-                        val u = draftItemUnit.trim().ifBlank { "шт" }
-                        draftChecklistItems.add(
-                            SubtaskItem(
-                                id = "sub_${System.currentTimeMillis()}_${draftChecklistItems.size + 1}",
-                                title = draftItemTitle.trim(),
-                                isDone = false,
-                                targetVolume = v,
-                                completedVolume = 0.0,
-                                unit = u
-                            )
-                        )
-                        onDraftItemTitleChange("")
-                    }
-                },
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                modifier = Modifier.testTag("add_draft_subtask_button")
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("Добавить этап", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                Button(
+                    onClick = addCurrentChecklistItem,
+                    enabled = draftItemTitle.isNotBlank(),
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier
+                        .height(36.dp)
+                        .testTag("add_draft_subtask_button")
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = "Добавить пункт в чек-лист",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                if (draftChecklistItems.isNotEmpty()) {
+                    Text(
+                        text = "Итого: ${draftChecklistItems.size} п.",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+
+            // Быстрые шаблоны пунктов контрольного чек-листа в 1 касание
+            val quickChecklistPresets = remember {
+                listOf(
+                    "Проверка датчика / цепи",
+                    "Осмотр и диагностика",
+                    "Монтаж / подключение",
+                    "Испытание и пуск",
+                    "Уборка рабочего места"
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                quickChecklistPresets.forEach { presetTitle ->
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.surface,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .clickable {
+                                draftChecklistItems.add(
+                                    SubtaskItem(
+                                        id = "sub_${System.currentTimeMillis()}_${draftChecklistItems.size + 1}",
+                                        title = presetTitle,
+                                        isDone = false,
+                                        targetVolume = 1.0,
+                                        completedVolume = 0.0,
+                                        unit = "шт"
+                                    )
+                                )
+                            }
+                    ) {
+                        Text(
+                            text = "+ $presetTitle",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
+                    }
+                }
             }
         } else {
             TextField(
@@ -1905,11 +2373,12 @@ private fun CreateTaskMoreOptionsPanel(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
             .background(softPanelBg)
-            .padding(14.dp),
+            .padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
+
         TextField(
             value = description,
             onValueChange = onDescriptionChange,
@@ -1945,65 +2414,6 @@ private fun CreateTaskMoreOptionsPanel(
             ),
             modifier = Modifier.fillMaxWidth()
         )
-
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            val baseXpPreview = when (selectedPriority) {
-                TaskPriority.LOW -> 5
-                TaskPriority.MEDIUM -> 10
-                TaskPriority.HIGH -> 20
-                TaskPriority.CRITICAL -> 35
-                TaskPriority.EMERGENCY -> 50
-            }
-            Text(
-                text = "Приоритет (базовая награда: $baseXpPreview XP)",
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                TaskPriority.entries.forEach { prio ->
-                    val isSel = selectedPriority == prio
-                    val pColor = priorityColor(prio)
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = if (isSel) pColor.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(
-                            width = if (isSel) 1.5.dp else 1.dp,
-                            color = if (isSel) pColor else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
-                        ),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable { onSelectPriority(prio) }
-                            .testTag("priority_chip_${prio.code}")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(vertical = 8.dp, horizontal = 10.dp),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(pColor)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = prio.titleRu,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
-                                color = if (isSel) pColor else MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1
-                            )
-                        }
-                    }
-                }
-            }
-        }
 
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(
@@ -2089,7 +2499,7 @@ private fun CreateTaskMoreOptionsPanel(
                     fontWeight = FontWeight.Medium
                 )
                 Text(
-                    text = "После выполнения уйдёт на проверку",
+                    text = "После выполнения уйдёт на проверку руководителю/ИТР",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

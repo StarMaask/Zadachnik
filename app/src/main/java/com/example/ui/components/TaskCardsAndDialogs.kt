@@ -365,7 +365,7 @@ fun TaskItemCard(
                         }
 
                         Text(
-                            text = "${ReportDocumentGenerator.formatEpochDay(task.dueDateEpochDay)} • до ${task.deadlineTime}",
+                            text = "${ReportDocumentGenerator.formatEpochDay(task.dueDateEpochDay)} • ${task.formattedTimeLabel()}",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -1265,7 +1265,7 @@ fun TaskDetailDialog(
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                         Text(
-                                            text = "${ReportDocumentGenerator.formatEpochDay(task.dueDateEpochDay)} · до ${task.deadlineTime}",
+                                            text = "${ReportDocumentGenerator.formatEpochDay(task.dueDateEpochDay)} · ${task.formattedTimeLabel()}",
                                             style = MaterialTheme.typography.labelLarge,
                                             fontWeight = FontWeight.SemiBold,
                                             color = MaterialTheme.colorScheme.onSurface

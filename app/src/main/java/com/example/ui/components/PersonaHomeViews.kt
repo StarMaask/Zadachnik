@@ -476,6 +476,7 @@ fun WorkerPersonaTaskCard(
             }
 
             if (task.taskPriority.weight >= TaskPriority.HIGH.weight ||
+                task.carryoverCount > 0L ||
                 (expectedXp != null && expectedXp > 0 && !task.taskStatus.isTerminalOrDone)
             ) {
                 val prioColor = priorityColor(task.taskPriority)
@@ -497,6 +498,20 @@ fun WorkerPersonaTaskCard(
                             )
                         }
                     }
+                    if (task.carryoverCount > 0L) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = Color(0xFFD97706).copy(alpha = 0.14f)
+                        ) {
+                            Text(
+                                text = "Перенос ×${task.carryoverCount}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFFD97706),
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
                     if (expectedXp != null && expectedXp > 0 && !task.taskStatus.isTerminalOrDone) {
                         Surface(
                             shape = RoundedCornerShape(6.dp),
@@ -514,11 +529,13 @@ fun WorkerPersonaTaskCard(
                 }
             }
 
-            // 2. Единый лаконичный прогресс (цифры + тонкая линия 3dp)
+            // 2. Единый лаконичный прогресс (цифры + тонкая линия 3dp + превью пунктов чек-листа)
             if (targetVol > 0.0 || subtasks.isNotEmpty()) {
                 val summaryLabel = when {
+                    subtasks.isNotEmpty() && targetVol > 0.0 ->
+                        "Чек-лист: $doneCount/${subtasks.size} • ${SubtaskItem.formatVolumeNumber(completedVol)} / ${SubtaskItem.formatVolumeNumber(targetVol)} $unitLabel"
                     targetVol > 0.0 -> "${SubtaskItem.formatVolumeNumber(completedVol)} / ${SubtaskItem.formatVolumeNumber(targetVol)} $unitLabel"
-                    subtasks.isNotEmpty() -> "$doneCount из ${subtasks.size} этапов"
+                    subtasks.isNotEmpty() -> "Чек-лист: $doneCount из ${subtasks.size} пунктов"
                     else -> ""
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -550,10 +567,57 @@ fun WorkerPersonaTaskCard(
                         color = if (pct >= 100) doneColor else MaterialTheme.colorScheme.primary,
                         trackColor = MaterialTheme.colorScheme.surfaceVariant
                     )
+                    if (subtasks.isNotEmpty()) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                            modifier = Modifier.padding(top = 2.dp)
+                        ) {
+                            subtasks.take(3).forEach { sub ->
+                                val subDone = sub.isDone || sub.progressPercent >= 100
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .then(
+                                            if (onToggleSubtask != null) {
+                                                Modifier.clickable { onToggleSubtask(sub.id) }
+                                            } else {
+                                                Modifier
+                                            }
+                                        )
+                                        .padding(vertical = 2.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (subDone) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
+                                        contentDescription = null,
+                                        tint = if (subDone) doneColor else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = sub.title,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (subDone) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
+                            if (subtasks.size > 3) {
+                                Text(
+                                    text = "+ ещё ${subtasks.size - 3} п. в чек-листе",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
-            // 3. Тихая мета-строка: исполнитель / локация · фото · дедлайн
+            // 3. Тихая мета-строка: исполнитель / локация · фото · интервал времени
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -566,7 +630,7 @@ fun WorkerPersonaTaskCard(
                     }
                     append(task.geoLocation.orEmpty().ifBlank { "Участок №1" })
                     if (task.deadlineTime.isNotBlank()) {
-                        append(" · до ${task.deadlineTime}")
+                        append(" · ${task.formattedTimeLabel()}")
                     }
                 }
                 Text(
@@ -1252,6 +1316,7 @@ fun ItrPersonaTaskCard(
             }
 
             if (task.taskPriority.weight >= TaskPriority.HIGH.weight ||
+                task.carryoverCount > 0L ||
                 (expectedXp != null && expectedXp > 0 && !task.taskStatus.isTerminalOrDone)
             ) {
                 val prioColor = priorityColor(task.taskPriority)
@@ -1273,6 +1338,20 @@ fun ItrPersonaTaskCard(
                             )
                         }
                     }
+                    if (task.carryoverCount > 0L) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = Color(0xFFD97706).copy(alpha = 0.14f)
+                        ) {
+                            Text(
+                                text = "Перенос ×${task.carryoverCount}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFFD97706),
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
                     if (expectedXp != null && expectedXp > 0 && !task.taskStatus.isTerminalOrDone) {
                         Surface(
                             shape = RoundedCornerShape(6.dp),
@@ -1290,12 +1369,14 @@ fun ItrPersonaTaskCard(
                 }
             }
 
-            // 2. Единый лаконичный прогресс (цифры + тонкая полоса 3dp)
+            // 2. Единый лаконичный прогресс (цифры + тонкая полоса 3dp + превью контрольного чек-листа)
             if (targetVol > 0.0 || subtasks.isNotEmpty()) {
                 val progressRatio = (pct / 100f).coerceIn(0f, 1f)
                 val summaryLabel = when {
+                    subtasks.isNotEmpty() && targetVol > 0.0 ->
+                        "Чек-лист: $doneCount/${subtasks.size} • ${SubtaskItem.formatVolumeNumber(completedVol)} / ${SubtaskItem.formatVolumeNumber(targetVol)} $unitLabel"
                     targetVol > 0.0 -> "${SubtaskItem.formatVolumeNumber(completedVol)} / ${SubtaskItem.formatVolumeNumber(targetVol)} $unitLabel"
-                    subtasks.isNotEmpty() -> "$doneCount из ${subtasks.size} этапов"
+                    subtasks.isNotEmpty() -> "Чек-лист: $doneCount из ${subtasks.size} пунктов"
                     else -> ""
                 }
 
@@ -1328,10 +1409,57 @@ fun ItrPersonaTaskCard(
                         color = if (pct >= 100) doneColor else MaterialTheme.colorScheme.primary,
                         trackColor = MaterialTheme.colorScheme.surfaceVariant
                     )
+                    if (subtasks.isNotEmpty()) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                            modifier = Modifier.padding(top = 2.dp)
+                        ) {
+                            subtasks.take(3).forEach { sub ->
+                                val subDone = sub.isDone || sub.progressPercent >= 100
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .then(
+                                            if (onToggleSubtask != null) {
+                                                Modifier.clickable { onToggleSubtask(sub.id) }
+                                            } else {
+                                                Modifier
+                                            }
+                                        )
+                                        .padding(vertical = 2.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (subDone) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
+                                        contentDescription = null,
+                                        tint = if (subDone) doneColor else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = sub.title,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (subDone) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
+                            if (subtasks.size > 3) {
+                                Text(
+                                    text = "+ ещё ${subtasks.size - 3} п. в чек-листе",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
-            // 3. Тихая нижняя строка: мини-аватар + исполнитель + фото + дедлайн
+            // 3. Тихая нижняя строка: мини-аватар + исполнитель + фото + время с..до
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -1393,7 +1521,7 @@ fun ItrPersonaTaskCard(
 
                     if (task.deadlineTime.isNotBlank()) {
                         Text(
-                            text = "до ${task.deadlineTime}",
+                            text = task.formattedTimeLabel(),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

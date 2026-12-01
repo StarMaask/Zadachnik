@@ -1458,6 +1458,43 @@ data class TaskDocument(
             historyItems = updatedHistory
         ).withUpdatedRevision()
     }
+
+    @get:com.google.firebase.firestore.Exclude
+    val parsedStartTime: String
+        get() {
+            val parts = deadlineTime.split("–", "-").map { it.trim() }.filter { it.isNotBlank() }
+            return if (parts.size >= 2) parts.first() else ""
+        }
+
+    @get:com.google.firebase.firestore.Exclude
+    val parsedEndTime: String
+        get() {
+            val parts = deadlineTime.split("–", "-").map { it.trim() }.filter { it.isNotBlank() }
+            return if (parts.size >= 2) parts.last() else deadlineTime.trim().ifBlank { "18:00" }
+        }
+
+    /**
+     * Форматирует время или интервал выполнения задачи для карточек и уведомлений:
+     * - если задан интервал (например, "08:00–18:00") -> "с 08:00 до 18:00"
+     * - если задано только время окончания ("18:00") -> "до 18:00"
+     */
+    fun formattedTimeLabel(): String {
+        val start = parsedStartTime
+        val end = parsedEndTime
+        return if (start.isNotBlank()) "с $start до $end" else "до $end"
+    }
+
+    companion object {
+        fun formatTimeRangeValue(startTime: String, endTime: String): String {
+            val cleanStart = startTime.trim().take(5)
+            val cleanEnd = endTime.trim().ifBlank { "18:00" }.take(5)
+            return if (cleanStart.isNotBlank()) {
+                "$cleanStart–$cleanEnd"
+            } else {
+                cleanEnd
+            }
+        }
+    }
 }
 
 @IgnoreExtraProperties

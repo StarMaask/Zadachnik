@@ -2222,4 +2222,28 @@ class ExampleUnitTest {
         assertEquals(1, rawUncarriedPreview.sheets.single().sections[1].rows.size)
         assertEquals("ПЕРЕНОС В ПЛАН", rawUncarriedPreview.sheets.single().sections[1].rows.single().rowTypeBadge)
     }
+
+    @Test
+    fun `task time range formatting supports start and end time as well as single deadline`() {
+        val rangeVal = TaskDocument.formatTimeRangeValue("08:00", "17:30")
+        assertEquals("08:00–17:30", rangeVal)
+        assertTrue("Firestore rule requires deadlineTime <= 16 chars", rangeVal.length <= 16)
+
+        val rangeTask = TaskDocument(
+            id = "task_range_1",
+            title = "Монтаж шкафа управления",
+            deadlineTime = rangeVal
+        )
+        assertEquals("08:00", rangeTask.parsedStartTime)
+        assertEquals("17:30", rangeTask.parsedEndTime)
+        assertEquals("с 08:00 до 17:30", rangeTask.formattedTimeLabel())
+
+        val deadlineOnlyVal = TaskDocument.formatTimeRangeValue("", "18:00")
+        assertEquals("18:00", deadlineOnlyVal)
+        val deadlineOnlyTask = rangeTask.copy(deadlineTime = deadlineOnlyVal)
+        assertEquals("", deadlineOnlyTask.parsedStartTime)
+        assertEquals("18:00", deadlineOnlyTask.parsedEndTime)
+        assertEquals("до 18:00", deadlineOnlyTask.formattedTimeLabel())
+    }
 }
+

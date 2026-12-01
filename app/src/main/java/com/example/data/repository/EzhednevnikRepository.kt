@@ -1798,24 +1798,25 @@ class EzhednevnikRepository(private val db: FirebaseFirestore) {
         val uid = requireUserId()
         require(task.id.isNotBlank()) { "Task ID must not be blank" }
 
-        val safePhotos = sanitizePhotoItemsForTaskDoc(task.photoItems)
+        val stampedTask = task.withUpdatedRevision()
+        val safePhotos = sanitizePhotoItemsForTaskDoc(stampedTask.photoItems)
         val currentPhotos = safePhotos.size
-        val targetStatus = if (task.requiresApproval) TaskStatus.ON_REVIEW else TaskStatus.APPROVED
+        val targetStatus = if (stampedTask.requiresApproval) TaskStatus.ON_REVIEW else TaskStatus.APPROVED
         val historyNote = if (targetStatus == TaskStatus.ON_REVIEW) {
             "Выполнено и отправлено на проверку ИТР/Руководителю (фото: $currentPhotos шт.)"
         } else {
             "Выполнено (подтверждение не требуется)"
         }
 
-        val updatedHistory = (task.historyItems + StatusHistoryEntry(
+        val updatedHistory = (stampedTask.historyItems + StatusHistoryEntry(
             timestampText = nowTimeText(),
             actorName = actor.shortName,
             statusCode = targetStatus.code,
             note = historyNote
-        ).encode()).takeLast(50).map { it.take(480) }
+        ).encode()).takeLast(50).map { it.take(480) }.distinct()
 
         val updatedComments = if (completionNote.isNotBlank()) {
-            (task.commentItems + TaskCommentItem(
+            (stampedTask.commentItems + TaskCommentItem(
                 id = "cmt_${System.currentTimeMillis()}",
                 authorId = actor.id,
                 authorName = actor.shortName,
@@ -1824,23 +1825,28 @@ class EzhednevnikRepository(private val db: FirebaseFirestore) {
                 mentionedUser = "",
                 createdAtText = nowTimeText(),
                 isRead = false
-            ).encode()).takeLast(50).map { it.take(480) }
+            ).encode()).takeLast(50).map { it.take(480) }.distinct()
         } else {
-            task.commentItems.takeLast(50).map { it.take(480) }
+            stampedTask.commentItems.takeLast(50).map { it.take(480) }.distinct()
         }
 
-        val docRef = db.collection("tasks").document(task.id)
+        val boundedTags = stampedTask.tags.take(10).map { it.take(480) }
+        val boundedSubtasks = stampedTask.subtaskItems.take(25).map { it.take(480) }
+        val docRef = db.collection("tasks").document(stampedTask.id)
         val updates = mutableMapOf<String, Any>(
             "status" to targetStatus.code,
+            "targetVolume" to stampedTask.targetVolume,
+            "completedVolume" to stampedTask.completedVolume,
+            "volumeUnit" to stampedTask.volumeUnit.take(32),
             "photoItems" to safePhotos,
-            "subtaskItems" to task.subtaskItems.take(25),
-            "tags" to task.tags.take(10),
+            "subtaskItems" to boundedSubtasks,
+            "tags" to boundedTags,
             "historyItems" to updatedHistory,
             "commentItems" to updatedComments,
             "updatedAt" to FieldValue.serverTimestamp()
         )
         if (targetStatus == TaskStatus.APPROVED) {
-            updates["approvedByName"] = actor.fullName
+            updates["approvedByName"] = actor.fullName.take(120)
         }
 
         try {
@@ -1854,12 +1860,14 @@ class EzhednevnikRepository(private val db: FirebaseFirestore) {
                     docRef.set(
                         taskToCreatePayload(
                             uid,
-                            task.copy(
+                            stampedTask.copy(
                                 status = targetStatus.code,
                                 photoItems = safePhotos,
+                                subtaskItems = boundedSubtasks,
+                                tags = boundedTags,
                                 historyItems = updatedHistory,
                                 commentItems = updatedComments,
-                                approvedByName = if (targetStatus == TaskStatus.APPROVED) actor.fullName else task.approvedByName
+                                approvedByName = if (targetStatus == TaskStatus.APPROVED) actor.fullName.take(120) else stampedTask.approvedByName
                             )
                         )
                     ).await()
@@ -1876,15 +1884,15 @@ class EzhednevnikRepository(private val db: FirebaseFirestore) {
         }
 
         // Spawn next instance only for legacy recurring tasks without a pre-scheduled calendar series
-        if (task.recurrence != RecurrenceRule.NONE && task.recurrenceSeriesId == null) {
-            val nextEpochDay = task.recurrence.nextOccurrenceEpochDay(task.dueDateEpochDay)
-            if (nextEpochDay > task.dueDateEpochDay) {
+        if (stampedTask.recurrence != RecurrenceRule.NONE && stampedTask.recurrenceSeriesId == null) {
+            val nextEpochDay = stampedTask.recurrence.nextOccurrenceEpochDay(stampedTask.dueDateEpochDay)
+            if (nextEpochDay > stampedTask.dueDateEpochDay) {
                 val nextDocRef = db.collection("tasks")
                     .document("rec_${UUID.randomUUID().toString().replace("-", "").take(14)}")
-                val resetSubtasks = task.decodedSubtasks().map {
+                val resetSubtasks = stampedTask.decodedSubtasks().map {
                     it.copy(isDone = false, completedVolume = 0.0).encode()
                 }
-                val nextTask = task.copy(
+                val nextTask = stampedTask.copy(
                     id = "",
                     status = TaskStatus.NEW.code,
                     dueDateEpochDay = nextEpochDay,
@@ -1899,7 +1907,7 @@ class EzhednevnikRepository(private val db: FirebaseFirestore) {
                             timestampText = nowTimeText(),
                             actorName = "Система повторов",
                             statusCode = TaskStatus.NEW.code,
-                            note = "Автосоздание по правилу «${task.recurrence.titleRu}»"
+                            note = "Автосоздание по правилу «${stampedTask.recurrence.titleRu}»"
                         ).encode()
                     ),
                     rejectionReason = null,
@@ -1930,7 +1938,7 @@ class EzhednevnikRepository(private val db: FirebaseFirestore) {
             )
         }
 
-        val stampedTask = if (task.revisionTimestamp > 0L) task else task.withUpdatedRevision()
+        val stampedTask = task.withUpdatedRevision()
         val updatedHistory = (stampedTask.historyItems + StatusHistoryEntry(
             timestampText = nowTimeText(),
             actorName = supervisor.shortName,
@@ -1950,7 +1958,7 @@ class EzhednevnikRepository(private val db: FirebaseFirestore) {
                 isRead = false
             ).encode()).takeLast(50).map { it.take(480) }.distinct()
         } else {
-            stampedTask.commentItems.takeLast(50).map { it.take(480) }
+            stampedTask.commentItems.takeLast(50).map { it.take(480) }.distinct()
         }
 
         val boundedTags = stampedTask.tags.take(10).map { it.take(480) }
@@ -1960,7 +1968,6 @@ class EzhednevnikRepository(private val db: FirebaseFirestore) {
                 mapOf(
                     "status" to TaskStatus.APPROVED.code,
                     "approvedByName" to supervisor.fullName.take(120),
-                    "rejectionReason" to null,
                     "tags" to boundedTags,
                     "historyItems" to updatedHistory,
                     "commentItems" to updatedComments,
@@ -2027,7 +2034,7 @@ class EzhednevnikRepository(private val db: FirebaseFirestore) {
             )
         }
 
-        val stampedTask = if (task.revisionTimestamp > 0L) task else task.withUpdatedRevision()
+        val stampedTask = task.withUpdatedRevision()
         val updatedHistory = (stampedTask.historyItems + StatusHistoryEntry(
             timestampText = nowTimeText(),
             actorName = supervisor.shortName,

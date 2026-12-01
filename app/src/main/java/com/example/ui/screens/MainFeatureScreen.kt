@@ -1320,7 +1320,10 @@ private fun TodayTasksContent(
                         task.isAssignedToEmployee(activeEmployee)
                 }
                 ItrScopeFilter.PERSONAL -> {
-                    task.isAssignedToEmployee(activeEmployee)
+                    task.isAssignedToEmployee(activeEmployee) ||
+                        task.creatorId == activeEmployee.id ||
+                        (activeEmployee.role == CorporateRole.ITR &&
+                            (task.taskStatus == TaskStatus.ON_REVIEW || task.isRelevantToItr(activeEmployee, availableEmployees)))
                 }
             }
         }
@@ -1342,7 +1345,9 @@ private fun TodayTasksContent(
                         task.isAssignedToEmployee(activeEmployee)
                 }
                 ItrScopeFilter.PERSONAL -> {
-                    task.isAssignedToEmployee(activeEmployee)
+                    task.isAssignedToEmployee(activeEmployee) ||
+                        task.creatorId == activeEmployee.id ||
+                        (activeEmployee.role == CorporateRole.ITR && task.isRelevantToItr(activeEmployee, availableEmployees))
                 }
             }
         }
@@ -1364,9 +1369,12 @@ private fun TodayTasksContent(
                 it.isAssignedToEmployee(activeEmployee)
         }
     }
-    val itrPersonalCount = remember(activeHomeTasks, activeEmployee) {
+    val itrPersonalCount = remember(activeHomeTasks, activeEmployee, availableEmployees) {
         activeHomeTasks.count {
-            it.isAssignedToEmployee(activeEmployee)
+            it.isAssignedToEmployee(activeEmployee) ||
+                it.creatorId == activeEmployee.id ||
+                (activeEmployee.role == CorporateRole.ITR &&
+                    (it.taskStatus == TaskStatus.ON_REVIEW || it.isRelevantToItr(activeEmployee, availableEmployees)))
         }
     }
 

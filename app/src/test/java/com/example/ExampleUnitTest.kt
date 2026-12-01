@@ -2245,5 +2245,69 @@ class ExampleUnitTest {
         assertEquals("18:00", deadlineOnlyTask.parsedEndTime)
         assertEquals("до 18:00", deadlineOnlyTask.formattedTimeLabel())
     }
+
+    @Test
+    fun `multi-device report submission ON_REVIEW and approval APPROVED sync accurately across devices`() {
+        val baseTask = TaskDocument(
+            id = "task_sync_approval_1",
+            title = "Проверка обогрева шкафов",
+            status = TaskStatus.IN_PROGRESS.code,
+            assigneeId = "emp_w1",
+            assigneeName = "Плиткин Д.А."
+        ).withUpdatedRevision(1_000L)
+
+        // 1. Worker submits report (ON_REVIEW) to cloud at t=1500, while supervisor's phone had a local carryover bump at t=2000
+        val remoteSubmittedOnReview = baseTask.copy(
+            status = TaskStatus.ON_REVIEW.code,
+            photoItems = listOf("ph1|/tmp/p1.jpg|emp_w1|Плиткин Д.А.|30.11 16:00|УЭСАиТМ|Фото #1")
+        ).withUpdatedRevision(1_500L)
+        val localStaleInProgressWithLaterCarryoverRev = baseTask.copy(
+            status = TaskStatus.IN_PROGRESS.code,
+            carryoverCount = 1L
+        ).withUpdatedRevision(2_000L)
+
+        val mergedForSupervisor = com.example.ui.viewmodel.EzhednevnikViewModel.resolveMergedTaskRevision(
+            remoteTask = remoteSubmittedOnReview,
+            localTask = localStaleInProgressWithLaterCarryoverRev,
+            isLocalPendingCloudSync = false,
+            mergedPhotos = remoteSubmittedOnReview.photoItems
+        )
+        assertEquals(TaskStatus.ON_REVIEW, mergedForSupervisor.taskStatus)
+        assertEquals(1, mergedForSupervisor.photoItems.size)
+
+        // 2. Supervisor approves task (APPROVED) in cloud. Even if worker's local task had a slightly higher clock timestamp,
+        // the worker's device (with isLocalPendingCloudSync = false) immediately transitions from ON_REVIEW to APPROVED.
+        val remoteApproved = remoteSubmittedOnReview.copy(
+            status = TaskStatus.APPROVED.code,
+            rejectionReason = null
+        ).withUpdatedRevision(2_500L)
+        val workerLocalOnReviewWithClockSkew = remoteSubmittedOnReview.copy(
+            status = TaskStatus.ON_REVIEW.code
+        ).withUpdatedRevision(3_000L)
+
+        val mergedForWorker = com.example.ui.viewmodel.EzhednevnikViewModel.resolveMergedTaskRevision(
+            remoteTask = remoteApproved,
+            localTask = workerLocalOnReviewWithClockSkew,
+            isLocalPendingCloudSync = false,
+            mergedPhotos = remoteApproved.photoItems
+        )
+        assertEquals(TaskStatus.APPROVED, mergedForWorker.taskStatus)
+
+        // 3. Supervisor rejects task (REJECTED) in cloud -> worker's device transitions from ON_REVIEW to REJECTED
+        val remoteRejected = remoteSubmittedOnReview.copy(
+            status = TaskStatus.REJECTED.code,
+            rejectionReason = "Добавить фото клеммника"
+        ).withUpdatedRevision(2_600L)
+
+        val mergedRejectedForWorker = com.example.ui.viewmodel.EzhednevnikViewModel.resolveMergedTaskRevision(
+            remoteTask = remoteRejected,
+            localTask = workerLocalOnReviewWithClockSkew,
+            isLocalPendingCloudSync = false,
+            mergedPhotos = remoteRejected.photoItems
+        )
+        assertEquals(TaskStatus.REJECTED, mergedRejectedForWorker.taskStatus)
+        assertEquals("Добавить фото клеммника", mergedRejectedForWorker.rejectionReason)
+    }
 }
+
 

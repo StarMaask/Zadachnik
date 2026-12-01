@@ -727,6 +727,21 @@ data class TaskDocument(
     @get:com.google.firebase.firestore.Exclude
     val taskStatus: TaskStatus get() = TaskStatus.fromCode(status)
 
+    /**
+     * Ранг жизненного цикла задачи для разрешения коллизий синхронизации между устройствами:
+     * NEW (0) -> IN_PROGRESS (1) / OVERDUE (1) -> REJECTED (2) -> ON_REVIEW (3) -> APPROVED (4) -> ARCHIVED (5) / CANCELLED (5).
+     */
+    @get:com.google.firebase.firestore.Exclude
+    val statusLifecycleRank: Int
+        get() = when (taskStatus) {
+            TaskStatus.NEW -> 0
+            TaskStatus.IN_PROGRESS, TaskStatus.OVERDUE -> 1
+            TaskStatus.REJECTED -> 2
+            TaskStatus.ON_REVIEW -> 3
+            TaskStatus.APPROVED -> 4
+            TaskStatus.ARCHIVED, TaskStatus.CANCELLED -> 5
+        }
+
     @get:com.google.firebase.firestore.Exclude
     val taskPriority: TaskPriority get() = TaskPriority.fromCode(priority)
 

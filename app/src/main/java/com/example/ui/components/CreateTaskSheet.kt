@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -547,7 +548,7 @@ fun CreateTaskDialog(
             usePlatformDefaultWidth = false,
             dismissOnClickOutside = false,
             dismissOnBackPress = true,
-            decorFitsSystemWindows = false
+            decorFitsSystemWindows = true
         )
     ) {
         BackHandler(enabled = true) {
@@ -557,61 +558,46 @@ fun CreateTaskDialog(
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.52f))
-                .statusBarsPadding()
-                .imePadding(),
-            contentAlignment = Alignment.BottomCenter
+                .background(Color.Black.copy(alpha = 0.45f))
+                .padding(horizontal = 8.dp, vertical = 10.dp),
+            contentAlignment = Alignment.Center
         ) {
             val cardMaxHeight = if (constraints.hasBoundedHeight) {
-                (maxHeight * 0.96f).coerceAtLeast(420.dp)
+                (maxHeight - 8.dp).coerceAtLeast(320.dp)
             } else {
-                760.dp
+                680.dp
             }
 
             Surface(
-                shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+                shape = RoundedCornerShape(22.dp),
                 color = MaterialTheme.colorScheme.surface,
                 tonalElevation = 3.dp,
                 shadowElevation = 12.dp,
                 modifier = Modifier
                     .fillMaxWidth()
+                    .widthIn(max = 560.dp)
                     .heightIn(max = cardMaxHeight)
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     // =========================================================================
-                    // ШАПКА КАРТОЧКИ ПОСТАНОВКИ ЗАДАЧИ (БЕЗ СВАЙП-СБРОСА)
+                    // ШАПКА КАРТОЧКИ ПОСТАНОВКИ ЗАДАЧИ (КОМПАКТНАЯ, В ГРАНИЦАХ ЭКРАНА)
                     // =========================================================================
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 20.dp, end = 12.dp, top = 14.dp, bottom = 10.dp),
+                            .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 8.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Text(
-                                    text = if (isEditMode) "Редактирование задания" else "Постановка задачи",
-                                    style = MaterialTheme.typography.titleLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Surface(
-                                    shape = RoundedCornerShape(50),
-                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
-                                ) {
-                                    Text(
-                                        text = "Защита от сброса",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                    )
-                                }
-                            }
+                            Text(
+                                text = if (isEditMode) "Редактирование задания" else "Постановка задачи",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                             val subtitleText = buildString {
                                 if (activeEmployee.siteName.isNotBlank()) {
                                     append(activeEmployee.siteName)
@@ -632,7 +618,7 @@ fun CreateTaskDialog(
                         IconButton(
                             onClick = requestSafeDismiss,
                             modifier = Modifier
-                                .size(42.dp)
+                                .size(40.dp)
                                 .clip(CircleShape)
                         ) {
                             Icon(
@@ -653,8 +639,8 @@ fun CreateTaskDialog(
                         modifier = Modifier
                             .weight(1f, fill = false)
                             .verticalScroll(formScrollState)
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         // ---------------------------------------------------------------------
                         // БЛОК 1. НАИМЕНОВАНИЕ РАБОТ И ПРИОРИТЕТ
@@ -665,11 +651,11 @@ fun CreateTaskDialog(
                             placeholder = {
                                 Text(
                                     text = "Что нужно сделать? (наименование задачи)",
-                                    style = MaterialTheme.typography.titleMedium,
+                                    style = MaterialTheme.typography.bodyLarge,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
                                 )
                             },
-                            textStyle = MaterialTheme.typography.titleMedium.copy(
+                            textStyle = MaterialTheme.typography.bodyLarge.copy(
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onSurface
                             ),
@@ -726,7 +712,8 @@ fun CreateTaskDialog(
                                             text = prio.titleRu,
                                             style = MaterialTheme.typography.labelSmall,
                                             fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
-                                            color = if (isSel) pColor else MaterialTheme.colorScheme.onSurfaceVariant
+                                            color = if (isSel) pColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1
                                         )
                                     }
                                 }
@@ -751,7 +738,7 @@ fun CreateTaskDialog(
                                                 assigneesExpanded = !assigneesExpanded
                                             }
                                         }
-                                        .padding(horizontal = 14.dp, vertical = 12.dp)
+                                        .padding(horizontal = 12.dp, vertical = 10.dp)
                                         .testTag(
                                             if (activeEmployee.role.canAssignToOtherEmployees()) {
                                                 "assignee_dropdown_field"
@@ -770,7 +757,7 @@ fun CreateTaskDialog(
                                         Surface(
                                             shape = CircleShape,
                                             color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
-                                            modifier = Modifier.size(34.dp)
+                                            modifier = Modifier.size(32.dp)
                                         ) {
                                             Box(contentAlignment = Alignment.Center) {
                                                 Icon(
@@ -785,7 +772,9 @@ fun CreateTaskDialog(
                                             Text(
                                                 text = "Ответственный исполнитель",
                                                 style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
                                             )
                                             Text(
                                                 text = assigneeSummaryLabel,
@@ -798,6 +787,7 @@ fun CreateTaskDialog(
                                         }
                                     }
                                     if (activeEmployee.role.canAssignToOtherEmployees()) {
+                                        Spacer(modifier = Modifier.width(6.dp))
                                         Surface(
                                             shape = RoundedCornerShape(8.dp),
                                             color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
@@ -811,7 +801,8 @@ fun CreateTaskDialog(
                                                     text = if (assigneesExpanded) "Готово" else "Выбрать",
                                                     style = MaterialTheme.typography.labelSmall,
                                                     fontWeight = FontWeight.Bold,
-                                                    color = MaterialTheme.colorScheme.primary
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                    maxLines = 1
                                                 )
                                                 Icon(
                                                     imageVector = if (assigneesExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
@@ -871,7 +862,7 @@ fun CreateTaskDialog(
                         }
 
                         // ---------------------------------------------------------------------
-                        // БЛОК 4. ПРЯМОЕ УПРАВЛЕНИЕ ФОТООТЧЁТОМ (В 1 КАСАНИЕ БЕЗ ПОДМЕНЮ!)
+                        // БЛОК 4. ПРЯМОЕ УПРАВЛЕНИЕ ФОТООТЧЁТОМ (В 1 КАСАНИЕ БЕЗ ВЫХОДА ЗА ЭКРАН)
                         // ---------------------------------------------------------------------
                         Surface(
                             shape = RoundedCornerShape(16.dp),
@@ -879,8 +870,8 @@ fun CreateTaskDialog(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -899,7 +890,7 @@ fun CreateTaskDialog(
                                             } else {
                                                 MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.12f)
                                             },
-                                            modifier = Modifier.size(34.dp)
+                                            modifier = Modifier.size(32.dp)
                                         ) {
                                             Box(contentAlignment = Alignment.Center) {
                                                 Icon(
@@ -919,7 +910,9 @@ fun CreateTaskDialog(
                                                 text = "Фото для отчёта",
                                                 style = MaterialTheme.typography.bodyMedium,
                                                 fontWeight = FontWeight.Bold,
-                                                color = MaterialTheme.colorScheme.onSurface
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
                                             )
                                             Text(
                                                 text = if (requiresPhoto) {
@@ -932,85 +925,98 @@ fun CreateTaskDialog(
                                                     MaterialTheme.colorScheme.primary
                                                 } else {
                                                     MaterialTheme.colorScheme.onSurfaceVariant
-                                                }
+                                                },
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
                                             )
                                         }
                                     }
 
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Switch(
+                                        checked = requiresPhoto,
+                                        onCheckedChange = { requiresPhoto = it },
+                                        modifier = Modifier.testTag("create_task_requires_photo_switch")
+                                    )
+                                }
+
+                                AnimatedVisibility(visible = requiresPhoto) {
                                     Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(MaterialTheme.colorScheme.surface)
+                                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        if (requiresPhoto) {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        Text(
+                                            text = "Минимальное количество фото:",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.weight(1f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = softFieldBg,
                                                 modifier = Modifier
-                                                    .clip(RoundedCornerShape(10.dp))
-                                                    .background(MaterialTheme.colorScheme.surface)
-                                                    .padding(horizontal = 6.dp, vertical = 4.dp)
+                                                    .size(30.dp)
+                                                    .clip(CircleShape)
+                                                    .clickable {
+                                                        val cur = minPhotoCountText.toIntOrNull() ?: 1
+                                                        minPhotoCountText = (cur - 1).coerceAtLeast(1).toString()
+                                                    }
                                             ) {
-                                                Surface(
-                                                    shape = CircleShape,
-                                                    color = softFieldBg,
-                                                    modifier = Modifier
-                                                        .size(28.dp)
-                                                        .clip(CircleShape)
-                                                        .clickable {
-                                                            val cur = minPhotoCountText.toIntOrNull() ?: 1
-                                                            minPhotoCountText = (cur - 1).coerceAtLeast(1).toString()
-                                                        }
-                                                ) {
-                                                    Box(contentAlignment = Alignment.Center) {
-                                                        Icon(
-                                                            Icons.Default.Remove,
-                                                            contentDescription = "Меньше фото",
-                                                            modifier = Modifier.size(14.dp)
-                                                        )
-                                                    }
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    Icon(
+                                                        Icons.Default.Remove,
+                                                        contentDescription = "Меньше фото",
+                                                        modifier = Modifier.size(15.dp)
+                                                    )
                                                 }
-                                                BasicTextField(
-                                                    value = minPhotoCountText,
-                                                    onValueChange = { valDigits ->
-                                                        minPhotoCountText = valDigits.filter { it.isDigit() }.take(2)
-                                                    },
-                                                    singleLine = true,
-                                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                                    textStyle = MaterialTheme.typography.labelLarge.copy(
-                                                        fontWeight = FontWeight.Bold,
-                                                        textAlign = TextAlign.Center,
-                                                        color = MaterialTheme.colorScheme.onSurface
-                                                    ),
-                                                    modifier = Modifier
-                                                        .width(28.dp)
-                                                        .testTag("min_photo_manual_input")
-                                                )
-                                                Surface(
-                                                    shape = CircleShape,
-                                                    color = softFieldBg,
-                                                    modifier = Modifier
-                                                        .size(28.dp)
-                                                        .clip(CircleShape)
-                                                        .clickable {
-                                                            val cur = minPhotoCountText.toIntOrNull() ?: 1
-                                                            minPhotoCountText = (cur + 1).coerceAtMost(99).toString()
-                                                        }
-                                                ) {
-                                                    Box(contentAlignment = Alignment.Center) {
-                                                        Icon(
-                                                            Icons.Default.Add,
-                                                            contentDescription = "Больше фото",
-                                                            modifier = Modifier.size(14.dp)
-                                                        )
+                                            }
+                                            BasicTextField(
+                                                value = minPhotoCountText,
+                                                onValueChange = { valDigits ->
+                                                    minPhotoCountText = valDigits.filter { it.isDigit() }.take(2)
+                                                },
+                                                singleLine = true,
+                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                                textStyle = MaterialTheme.typography.labelLarge.copy(
+                                                    fontWeight = FontWeight.Bold,
+                                                    textAlign = TextAlign.Center,
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                ),
+                                                modifier = Modifier
+                                                    .width(32.dp)
+                                                    .testTag("min_photo_manual_input")
+                                            )
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = softFieldBg,
+                                                modifier = Modifier
+                                                    .size(30.dp)
+                                                    .clip(CircleShape)
+                                                    .clickable {
+                                                        val cur = minPhotoCountText.toIntOrNull() ?: 1
+                                                        minPhotoCountText = (cur + 1).coerceAtMost(99).toString()
                                                     }
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    Icon(
+                                                        Icons.Default.Add,
+                                                        contentDescription = "Больше фото",
+                                                        modifier = Modifier.size(15.dp)
+                                                    )
                                                 }
                                             }
                                         }
-                                        Switch(
-                                            checked = requiresPhoto,
-                                            onCheckedChange = { requiresPhoto = it },
-                                            modifier = Modifier.testTag("create_task_requires_photo_switch")
-                                        )
                                     }
                                 }
                             }
@@ -1062,7 +1068,7 @@ fun CreateTaskDialog(
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(16.dp))
                                         .clickable { showMoreOptions = !showMoreOptions }
-                                        .padding(horizontal = 14.dp, vertical = 12.dp)
+                                        .padding(horizontal = 12.dp, vertical = 10.dp)
                                         .testTag("toggle_advanced_options_button"),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
@@ -1078,12 +1084,14 @@ fun CreateTaskDialog(
                                             tint = MaterialTheme.colorScheme.primary,
                                             modifier = Modifier.size(18.dp)
                                         )
-                                        Column {
+                                        Column(modifier = Modifier.weight(1f)) {
                                             Text(
                                                 text = "Описание, участок, повтор и приёмка",
                                                 style = MaterialTheme.typography.labelLarge,
                                                 fontWeight = FontWeight.Bold,
-                                                color = MaterialTheme.colorScheme.onSurface
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
                                             )
                                             val advancedSummary = buildList {
                                                 if (description.isNotBlank()) add("есть описание")
@@ -1131,58 +1139,63 @@ fun CreateTaskDialog(
                             }
                         }
 
-                        Spacer(modifier = Modifier.height(4.dp))
+                        Spacer(modifier = Modifier.height(2.dp))
                     }
 
                     // =========================================================================
-                    // ЗАКРЕПЛЁННАЯ НИЖНЯЯ ПАНЕЛЬ КНОПОК
+                    // ЗАКРЕПЛЁННАЯ НИЖНЯЯ ПАНЕЛЬ КНОПОК (ГАРАНТИРОВАННО В ГРАНИЦАХ ЭКРАНА)
                     // =========================================================================
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .navigationBarsPadding()
-                            .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         OutlinedButton(
                             onClick = requestSafeDismiss,
                             shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                             modifier = Modifier
-                                .weight(0.9f)
-                                .height(50.dp)
+                                .weight(1f)
+                                .height(46.dp)
                         ) {
                             Text(
                                 text = "Отмена",
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
 
                         Button(
                             onClick = saveTaskAction,
                             shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = MaterialTheme.colorScheme.primary,
                                 contentColor = MaterialTheme.colorScheme.onPrimary
                             ),
                             modifier = Modifier
-                                .weight(1.75f)
-                                .height(50.dp)
+                                .weight(1.45f)
+                                .height(46.dp)
                                 .testTag("confirm_create_task_button")
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Check,
                                 contentDescription = null,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(16.dp)
                             )
-                            Spacer(modifier = Modifier.width(8.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = if (isEditMode) "Сохранить изменения" else "Поставить задачу",
+                                text = if (isEditMode) "Сохранить" else "Поставить задачу",
                                 style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -1267,20 +1280,23 @@ private fun CreateTaskAssigneesPanel(
         } else {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
                     text = if (selectedAssigneesCount > 1) {
-                        "Выбрано сотрудников: $selectedAssigneesCount"
+                        "Выбрано: $selectedAssigneesCount"
                     } else {
-                        "Выберите одного или нескольких"
+                        "Выберите сотрудников"
                     },
                     style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
                 )
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (!useCustomAssigneeName && assignees.size > 1) {
@@ -1483,12 +1499,13 @@ private fun CreateTaskDeadlineAndTimeRangePanel(
         // 1. Заголовок даты + кнопка разворота полного месяца
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Row(
+                modifier = Modifier.weight(1f),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Icon(
                     imageVector = Icons.Default.Event,
@@ -1508,7 +1525,9 @@ private fun CreateTaskDeadlineAndTimeRangePanel(
                         if (dayRel != null) append(" ($dayRel)")
                     },
                     style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
             TextButton(
@@ -1699,10 +1718,11 @@ private fun CreateTaskDeadlineAndTimeRangePanel(
         // 2. Блок установки времени «со скольки до скольки» (интервал или дедлайн)
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Row(
+                modifier = Modifier.weight(1f),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
@@ -1713,10 +1733,12 @@ private fun CreateTaskDeadlineAndTimeRangePanel(
                     modifier = Modifier.size(18.dp)
                 )
                 Text(
-                    text = if (useTimeRange) "Время: с $startTime до $endTime" else "Срок: до $endTime",
+                    text = if (useTimeRange) "с $startTime до $endTime" else "Срок: до $endTime",
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
 

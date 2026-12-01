@@ -957,35 +957,12 @@ class EzhednevnikViewModel(
         localTask: TaskDocument
     ): TaskDocument {
         val mergedPhotos = mergePhotoListsPreservingBase64(remoteTask.photoItems, localTask.photoItems)
-        val remoteRev = remoteTask.revisionTimestamp
-        val localRev = localTask.revisionTimestamp
-        if (localRev > remoteRev) {
-            return localTask.copy(photoItems = mergedPhotos)
-        }
-        if (remoteRev > localRev) {
-            return remoteTask.copy(photoItems = mergedPhotos)
-        }
-        val remoteHasB64 = remoteTask.photoItems.any { PhotoCaptureUtils.hasInlineBase64(it) }
-        val localHasB64 = localTask.photoItems.any { PhotoCaptureUtils.hasInlineBase64(it) }
-        val remoteWeight = remoteTask.carryoverCount.toInt() * 15 +
-            remoteTask.historyItems.size * 10 +
-            remoteTask.photoItems.size * 5 +
-            remoteTask.commentItems.size * 2 +
-            (if (remoteHasB64) 4 else 0)
-        val localWeight = localTask.carryoverCount.toInt() * 15 +
-            localTask.historyItems.size * 10 +
-            localTask.photoItems.size * 5 +
-            localTask.commentItems.size * 2 +
-            (if (localHasB64) 4 else 0)
-        val winner = when {
-            localWeight > remoteWeight -> localTask
-            remoteWeight > localWeight -> remoteTask
-            localTask.taskStatus == TaskStatus.APPROVED ||
-                localTask.taskStatus == TaskStatus.REJECTED ||
-                localTask.taskStatus == TaskStatus.ARCHIVED -> localTask
-            else -> remoteTask
-        }
-        return winner.copy(photoItems = mergedPhotos)
+        return resolveMergedTaskRevision(
+            remoteTask = remoteTask,
+            localTask = localTask,
+            isLocalPendingCloudSync = localTask.id in _pendingCloudTaskSyncIds.value,
+            mergedPhotos = mergedPhotos
+        )
     }
 
     private suspend fun hydrateMissingTaskPhotosBlocking(
@@ -3689,7 +3666,7 @@ class EzhednevnikViewModel(
                 nextStatus.code,
                 reportLogNote
             ).encode()
-        ).withLockedCompletionPriority(currentTask.taskPriority)
+        ).withLockedCompletionPriority(currentTask.taskPriority).withUpdatedRevision()
         markTaskEventKeysSeen(
             listOf(
                 taskEventKeyReportSubmitted(updatedTask),
@@ -3801,6 +3778,7 @@ class EzhednevnikViewModel(
                 if (targetVol > 0.0) it.withUpdatedVolume(targetVol, targetVol, unitLabel) else it
             }
             .withLockedCompletionPriority(currentTask.taskPriority)
+            .withUpdatedRevision()
 
         markTaskEventKeysSeen(
             listOf(
@@ -4029,7 +4007,7 @@ class EzhednevnikViewModel(
                             markTaskPendingCloudSync(moved.id)
                             movedTasksList.add(moved)
                             localChanged = true
-                        } else if (existingLocal == null) {
+                        } else if (existingLocal != merged) {
                             currentLocalMap[merged.id] = merged
                             localChanged = true
                         }
@@ -4438,6 +4416,96 @@ class EzhednevnikViewModel(
 
     companion object {
         private const val STOP_TIMEOUT_MILLIS = 5000L
+
+        /**
+         * Разрешает конфликт между облачной [remoteTask] и локальной [localTask] версиями задачи:
+         * - Если локальная задача НЕ ожидает отправки в облако ([isLocalPendingCloudSync] == false),
+         *   но в облаке статус задачи изменился (например, сдан отчёт ON_REVIEW, задача утверждена APPROVED
+         *   или возвращена на доработку REJECTED), приоритет всегда отдаётся облачному статусу, даже если
+         *   локальный revisionTimestamp был увеличен автопереносом или локальным кэшем.
+         * - Более высокий статус жизненного цикла (ON_REVIEW, APPROVED, ARCHIVED, CANCELLED) из облака
+         *   защищён от перезаписи устаревшим локальным статусом.
+         */
+        fun resolveMergedTaskRevision(
+            remoteTask: TaskDocument,
+            localTask: TaskDocument,
+            isLocalPendingCloudSync: Boolean,
+            mergedPhotos: List<String> = remoteTask.photoItems.ifEmpty { localTask.photoItems }
+        ): TaskDocument {
+            val remoteStatus = remoteTask.taskStatus
+            val localStatus = localTask.taskStatus
+
+            // 1. Если локальных несохранённых правок нет, а в облаке статус или история обновились — берём облачную версию
+            if (!isLocalPendingCloudSync && remoteStatus != localStatus) {
+                return remoteTask.copy(photoItems = mergedPhotos)
+            }
+
+            // 2. Если в облаке задача уже принята (APPROVED) или архивирована (ARCHIVED),
+            // а локально она ещё висит в ON_REVIEW / IN_PROGRESS / NEW — всегда побеждает принятый статус из облака
+            if ((remoteStatus == TaskStatus.APPROVED || remoteStatus == TaskStatus.ARCHIVED) &&
+                localStatus != TaskStatus.APPROVED &&
+                localStatus != TaskStatus.ARCHIVED &&
+                localStatus != TaskStatus.CANCELLED
+            ) {
+                return remoteTask.copy(photoItems = mergedPhotos)
+            }
+
+            // 3. Если в облаке сдан отчёт на проверку (ON_REVIEW), а локально задача в NEW / IN_PROGRESS / OVERDUE
+            // (например, локально сработал автоперенос 23:59), отчёт на проверку из облака не должен теряться
+            if (remoteStatus == TaskStatus.ON_REVIEW &&
+                (localStatus == TaskStatus.NEW || localStatus == TaskStatus.IN_PROGRESS || localStatus == TaskStatus.OVERDUE)
+            ) {
+                return remoteTask.copy(photoItems = mergedPhotos)
+            }
+
+            // 4. Если в облаке отчёт отклонён руководителем (REJECTED) с причиной отклонения,
+            // а локально задача всё ещё висит в ON_REVIEW (и не находится в процессе повторной отправки)
+            if (!isLocalPendingCloudSync &&
+                remoteStatus == TaskStatus.REJECTED &&
+                localStatus == TaskStatus.ON_REVIEW
+            ) {
+                return remoteTask.copy(photoItems = mergedPhotos)
+            }
+
+            val remoteRev = remoteTask.revisionTimestamp
+            val localRev = localTask.revisionTimestamp
+
+            if (isLocalPendingCloudSync && localRev >= remoteRev) {
+                return localTask.copy(photoItems = mergedPhotos)
+            }
+            if (remoteRev > localRev) {
+                return remoteTask.copy(photoItems = mergedPhotos)
+            }
+            if (localRev > remoteRev) {
+                // Локальная ревизия новее, но не помечена как pending: проверяем, не отстаёт ли её статус от облака
+                if (remoteTask.statusLifecycleRank > localTask.statusLifecycleRank) {
+                    return remoteTask.copy(photoItems = mergedPhotos)
+                }
+                return localTask.copy(photoItems = mergedPhotos)
+            }
+
+            val remoteHasB64 = remoteTask.photoItems.any { PhotoCaptureUtils.hasInlineBase64(it) }
+            val localHasB64 = localTask.photoItems.any { PhotoCaptureUtils.hasInlineBase64(it) }
+            val remoteWeight = remoteTask.statusLifecycleRank * 30 +
+                remoteTask.carryoverCount.toInt() * 15 +
+                remoteTask.historyItems.size * 10 +
+                remoteTask.photoItems.size * 5 +
+                remoteTask.commentItems.size * 2 +
+                (if (remoteHasB64) 4 else 0)
+            val localWeight = localTask.statusLifecycleRank * 30 +
+                localTask.carryoverCount.toInt() * 15 +
+                localTask.historyItems.size * 10 +
+                localTask.photoItems.size * 5 +
+                localTask.commentItems.size * 2 +
+                (if (localHasB64) 4 else 0)
+            val winner = when {
+                remoteWeight > localWeight -> remoteTask
+                localWeight > remoteWeight -> localTask
+                remoteTask.statusLifecycleRank >= localTask.statusLifecycleRank -> remoteTask
+                else -> localTask
+            }
+            return winner.copy(photoItems = mergedPhotos)
+        }
 
         fun taskEventKeyNew(taskId: String): String = "new|$taskId"
 

@@ -2433,9 +2433,14 @@ class ExampleUnitTest {
         assertEquals("av_metran_tamer", restoredProfile.avatarPresetId)
         assertEquals("/data/user/0/com.example/files/avatars/avatar_plitkin.jpg", restoredProfile.customAvatarUri)
 
-        // 5. Verify all 24 avatars have distinct Anime/Fantasy visual styles and tiered shop prices
+        // 5. Verify all 24 avatars have distinct visual styles without "Аниме"/"Фэнтези" label prefixes and tiered shop prices
         val distinctStyles = RpgProgressionEngine.workAvatarCatalog.map { it.visualStyle }.toSet()
         assertEquals(24, distinctStyles.size)
+        assertTrue(RpgProgressionEngine.workAvatarCatalog.none {
+            it.visualStyle.badgeRu.contains("Аниме", ignoreCase = true) ||
+                it.visualStyle.badgeRu.contains("Фэнтези", ignoreCase = true) ||
+                it.visualStyle.badgeRu.contains("Фентези", ignoreCase = true)
+        })
         val freeStarters = RpgProgressionEngine.workAvatarCatalog.filter { it.priceCoins == 0 }
         assertEquals(4, freeStarters.size)
 

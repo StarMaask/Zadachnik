@@ -85,12 +85,19 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.Canvas
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -103,6 +110,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import com.example.data.model.CorporateEmployee
 import com.example.data.model.CorporateRole
@@ -177,9 +185,402 @@ fun saveCustomAvatarPhotoToInternalStorage(
 }
 
 /**
+ * Современный живой иллюстративный портрет-аватар сотрудника с учётом статуса (роли и ранга/уровня)
+ * и выбранного производственного образа из 24 пресетов участка.
+ */
+@Composable
+fun ModernWorkAvatarPortrait(
+    preset: WorkAvatarPreset,
+    role: CorporateRole,
+    level: Int,
+    modifier: Modifier = Modifier
+) {
+    val status = remember(role, level) {
+        RpgProgressionEngine.resolveUserStatus(role, level)
+    }
+    val accentColor = remember(preset.accentHex) { Color(preset.accentHex) }
+    val bgColor = remember(preset.bgHex) { Color(preset.bgHex) }
+
+    // Статусный цвет погон, каски и ауры в зависимости от роли и ранга (1..4)
+    val statusTrimColor = remember(role, status.rankIndex) {
+        when {
+            role.isAdminOrHead -> Color(0xFFFFD54F) // Золотой командирский кант
+            role == CorporateRole.ITR -> Color(0xFF38BDF8) // Кибер-голубой инженерный кант
+            status.rankIndex >= 3 -> Color(0xFFF59E0B) // Янтарный кант Мастера/Бригадира
+            else -> Color(0xFF34D399) // Изумрудный кант специалиста
+        }
+    }
+
+    val isCyberOrTech = remember(preset.id) {
+        preset.id in setOf(
+            "av_plc_shaman",
+            "av_metran_tamer",
+            "av_cyber_fitter",
+            "av_multimeter_knight",
+            "av_scheme_archmage",
+            "av_manometer_oracle",
+            "av_deadline_therapist",
+            "av_photo_sniper"
+        )
+    }
+    val isNinjaOrArctic = remember(preset.id) {
+        preset.id in setOf("av_cable_ninja", "av_arctic_shift_wolf", "av_estacada_hawk")
+    }
+    val isExecutiveLook = remember(role, preset.id) {
+        role.isAdminOrHead || preset.id in setOf("av_journal_lord", "av_cathode_baron", "av_night_briefing_legend")
+    }
+
+    Box(
+        modifier = modifier
+            .background(
+                Brush.linearGradient(
+                    colors = listOf(
+                        bgColor,
+                        accentColor.copy(alpha = 0.55f),
+                        Color(0xFF0F172A)
+                    )
+                )
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            val cx = w * 0.5f
+            val cy = h * 0.5f
+
+            // 1. Живое неоновое свечение и технологические дуги статуса на фоне
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        accentColor.copy(alpha = 0.45f),
+                        statusTrimColor.copy(alpha = 0.16f),
+                        Color.Transparent
+                    ),
+                    center = Offset(cx, h * 0.42f),
+                    radius = w * 0.52f
+                ),
+                radius = w * 0.52f,
+                center = Offset(cx, h * 0.42f)
+            )
+
+            // Статусное внутреннее кольцо-радар
+            drawArc(
+                color = statusTrimColor.copy(alpha = 0.35f),
+                startAngle = -145f,
+                sweepAngle = 110f,
+                useCenter = false,
+                topLeft = Offset(w * 0.10f, h * 0.10f),
+                size = Size(w * 0.80f, h * 0.80f),
+                style = Stroke(width = w * 0.028f, cap = StrokeCap.Round)
+            )
+            drawArc(
+                color = accentColor.copy(alpha = 0.42f),
+                startAngle = -15f,
+                sweepAngle = 65f,
+                useCenter = false,
+                topLeft = Offset(w * 0.10f, h * 0.10f),
+                size = Size(w * 0.80f, h * 0.80f),
+                style = Stroke(width = w * 0.025f, cap = StrokeCap.Round)
+            )
+
+            // 2. Плечи и современная спецовка / китель по статусу
+            val coatColor = when {
+                isExecutiveLook -> Color(0xFF1E293B)
+                role == CorporateRole.ITR -> Color(0xFF172554)
+                else -> Color(0xFF1E3A8A)
+            }
+            val shouldersPath = Path().apply {
+                moveTo(w * 0.14f, h * 1.02f)
+                cubicTo(
+                    w * 0.16f, h * 0.72f,
+                    w * 0.32f, h * 0.67f,
+                    cx, h * 0.67f
+                )
+                cubicTo(
+                    w * 0.68f, h * 0.67f,
+                    w * 0.84f, h * 0.72f,
+                    w * 0.86f, h * 1.02f
+                )
+                close()
+            }
+            drawPath(path = shouldersPath, color = coatColor)
+
+            // Светоотражающие сигнальные полосы / лацканы на форме
+            drawLine(
+                color = accentColor.copy(alpha = 0.9f),
+                start = Offset(w * 0.31f, h * 0.74f),
+                end = Offset(w * 0.36f, h * 0.98f),
+                strokeWidth = w * 0.042f,
+                cap = StrokeCap.Round
+            )
+            drawLine(
+                color = accentColor.copy(alpha = 0.9f),
+                start = Offset(w * 0.69f, h * 0.74f),
+                end = Offset(w * 0.64f, h * 0.98f),
+                strokeWidth = w * 0.042f,
+                cap = StrokeCap.Round
+            )
+
+            // V-образный воротник и галстук/молния по статусу
+            val collarPath = Path().apply {
+                moveTo(w * 0.40f, h * 0.68f)
+                lineTo(cx, h * 0.84f)
+                lineTo(w * 0.60f, h * 0.68f)
+                close()
+            }
+            drawPath(
+                path = collarPath,
+                color = if (isExecutiveLook) Color(0xFFF8FAFC) else accentColor.copy(alpha = 0.35f)
+            )
+            if (isExecutiveLook) {
+                // Галстук руководителя / главного специалиста
+                drawLine(
+                    color = statusTrimColor,
+                    start = Offset(cx, h * 0.73f),
+                    end = Offset(cx, h * 0.88f),
+                    strokeWidth = w * 0.045f,
+                    cap = StrokeCap.Round
+                )
+            }
+
+            // Погоны статуса (лычки по рангу 1..4) на плечах
+            val rankBars = status.rankIndex.coerceIn(1, 4)
+            for (i in 0 until rankBars) {
+                val offsetStep = i * (w * 0.036f)
+                // Левый погон
+                drawCircle(
+                    color = statusTrimColor,
+                    radius = w * 0.017f,
+                    center = Offset(w * 0.25f + offsetStep, h * 0.75f - (i * h * 0.008f))
+                )
+                // Правый погон
+                drawCircle(
+                    color = statusTrimColor,
+                    radius = w * 0.017f,
+                    center = Offset(w * 0.75f - offsetStep, h * 0.75f - (i * h * 0.008f))
+                )
+            }
+
+            // 3. Шея и голова персонажа
+            val skinBase = Color(0xFFFED7AA)
+            val skinShadow = Color(0xFFFDBA74)
+            drawRoundRect(
+                color = skinShadow,
+                topLeft = Offset(cx - w * 0.08f, h * 0.57f),
+                size = Size(w * 0.16f, h * 0.15f),
+                cornerRadius = CornerRadius(w * 0.05f, w * 0.05f)
+            )
+
+            // Уши / гарнитура связи
+            drawCircle(
+                color = skinShadow,
+                radius = w * 0.048f,
+                center = Offset(cx - w * 0.21f, h * 0.46f)
+            )
+            drawCircle(
+                color = skinShadow,
+                radius = w * 0.048f,
+                center = Offset(cx + w * 0.21f, h * 0.46f)
+            )
+
+            // Овал лица с мягким градиентом
+            drawRoundRect(
+                brush = Brush.verticalGradient(
+                    colors = listOf(skinBase, skinShadow),
+                    startY = h * 0.28f,
+                    endY = h * 0.64f
+                ),
+                topLeft = Offset(cx - w * 0.20f, h * 0.28f),
+                size = Size(w * 0.40f, h * 0.35f),
+                cornerRadius = CornerRadius(w * 0.18f, w * 0.18f)
+            )
+
+            // 4. Выразительное лицо: визор / кибер-очки / живые глаза и уверенная улыбка
+            if (isNinjaOrArctic) {
+                // Балаклава ниндзя КВВГ или полярный бафф зимнего обхода
+                val maskPath = Path().apply {
+                    moveTo(cx - w * 0.20f, h * 0.48f)
+                    lineTo(cx + w * 0.20f, h * 0.48f)
+                    lineTo(cx + w * 0.17f, h * 0.64f)
+                    quadraticBezierTo(cx, h * 0.68f, cx - w * 0.17f, h * 0.64f)
+                    close()
+                }
+                drawPath(
+                    path = maskPath,
+                    color = if (preset.id == "av_arctic_shift_wolf") Color(0xFF0284C7) else Color(0xFF0F172A)
+                )
+            } else {
+                // Уверенная живая улыбка специалиста
+                drawArc(
+                    color = Color(0xFF7C2D12),
+                    startAngle = 15f,
+                    sweepAngle = 150f,
+                    useCenter = false,
+                    topLeft = Offset(cx - w * 0.075f, h * 0.50f),
+                    size = Size(w * 0.15f, h * 0.075f),
+                    style = Stroke(width = w * 0.024f, cap = StrokeCap.Round)
+                )
+            }
+
+            if (isCyberOrTech || role == CorporateRole.ITR) {
+                // Современный светящийся AR-визор / тактические очки КИПиА и АСУТП
+                drawRoundRect(
+                    brush = Brush.horizontalGradient(
+                        colors = listOf(
+                            accentColor,
+                            Color(0xFF38BDF8),
+                            statusTrimColor
+                        )
+                    ),
+                    topLeft = Offset(cx - w * 0.18f, h * 0.39f),
+                    size = Size(w * 0.36f, h * 0.105f),
+                    cornerRadius = CornerRadius(w * 0.05f, w * 0.05f)
+                )
+                drawRoundRect(
+                    color = Color.White.copy(alpha = 0.85f),
+                    topLeft = Offset(cx - w * 0.18f, h * 0.39f),
+                    size = Size(w * 0.36f, h * 0.105f),
+                    cornerRadius = CornerRadius(w * 0.05f, w * 0.05f),
+                    style = Stroke(width = w * 0.016f)
+                )
+                // Блик на визоре
+                drawLine(
+                    color = Color.White.copy(alpha = 0.8f),
+                    start = Offset(cx - w * 0.12f, h * 0.42f),
+                    end = Offset(cx - w * 0.03f, h * 0.42f),
+                    strokeWidth = w * 0.02f,
+                    cap = StrokeCap.Round
+                )
+            } else {
+                // Живые глаза с бликами и бровями
+                val leftEyeX = cx - w * 0.085f
+                val rightEyeX = cx + w * 0.085f
+                val eyeY = h * 0.445f
+
+                drawCircle(color = Color(0xFF0F172A), radius = w * 0.030f, center = Offset(leftEyeX, eyeY))
+                drawCircle(color = Color(0xFF0F172A), radius = w * 0.030f, center = Offset(rightEyeX, eyeY))
+                // Живые блики в глазах
+                drawCircle(
+                    color = Color.White,
+                    radius = w * 0.011f,
+                    center = Offset(leftEyeX - w * 0.008f, eyeY - h * 0.008f)
+                )
+                drawCircle(
+                    color = Color.White,
+                    radius = w * 0.011f,
+                    center = Offset(rightEyeX - w * 0.008f, eyeY - h * 0.008f)
+                )
+                // Выразительные брови
+                drawLine(
+                    color = Color(0xFF451A03),
+                    start = Offset(leftEyeX - w * 0.04f, eyeY - h * 0.045f),
+                    end = Offset(leftEyeX + w * 0.035f, eyeY - h * 0.052f),
+                    strokeWidth = w * 0.022f,
+                    cap = StrokeCap.Round
+                )
+                drawLine(
+                    color = Color(0xFF451A03),
+                    start = Offset(rightEyeX - w * 0.035f, eyeY - h * 0.052f),
+                    end = Offset(rightEyeX + w * 0.04f, eyeY - h * 0.045f),
+                    strokeWidth = w * 0.022f,
+                    cap = StrokeCap.Round
+                )
+
+                if (isExecutiveLook) {
+                    // Стильная статусная оправа очков руководителя
+                    drawCircle(
+                        color = statusTrimColor,
+                        radius = w * 0.058f,
+                        center = Offset(leftEyeX, eyeY),
+                        style = Stroke(width = w * 0.016f)
+                    )
+                    drawCircle(
+                        color = statusTrimColor,
+                        radius = w * 0.058f,
+                        center = Offset(rightEyeX, eyeY),
+                        style = Stroke(width = w * 0.016f)
+                    )
+                    drawLine(
+                        color = statusTrimColor,
+                        start = Offset(leftEyeX + w * 0.055f, eyeY),
+                        end = Offset(rightEyeX - w * 0.055f, eyeY),
+                        strokeWidth = w * 0.015f
+                    )
+                }
+            }
+
+            // 5. Современная каска по статусу (Белая с золотой эмблемой у ИТР/Руководителей, яркая профильная у специалистов)
+            val helmetMainColor = when {
+                role.isAdminOrHead -> Color(0xFFF8FAFC) // Белая командирская каска
+                role == CorporateRole.ITR -> Color(0xFFE2E8F0) // Светло-серебристая инженерная каска ИТР
+                else -> accentColor // Яркая профильная каска специалиста
+            }
+            val helmetDomePath = Path().apply {
+                moveTo(cx - w * 0.23f, h * 0.35f)
+                cubicTo(
+                    cx - w * 0.23f, h * 0.14f,
+                    cx + w * 0.23f, h * 0.14f,
+                    cx + w * 0.23f, h * 0.35f
+                )
+                close()
+            }
+            drawPath(path = helmetDomePath, color = helmetMainColor)
+
+            // Центральное ребро жёсткости на каске
+            drawRoundRect(
+                color = statusTrimColor,
+                topLeft = Offset(cx - w * 0.045f, h * 0.16f),
+                size = Size(w * 0.09f, h * 0.15f),
+                cornerRadius = CornerRadius(w * 0.03f, w * 0.03f)
+            )
+
+            // Козырёк каски
+            drawRoundRect(
+                color = statusTrimColor,
+                topLeft = Offset(cx - w * 0.26f, h * 0.32f),
+                size = Size(w * 0.52f, h * 0.055f),
+                cornerRadius = CornerRadius(w * 0.03f, w * 0.03f)
+            )
+
+            // Налобный светодиодный фонарь / индикатор статуса на каске
+            drawCircle(
+                color = Color(0xFF0F172A),
+                radius = w * 0.046f,
+                center = Offset(cx, h * 0.28f)
+            )
+            drawCircle(
+                color = if (role.isAdminOrHead) Color(0xFFFFD54F) else Color(0xFF38BDF8),
+                radius = w * 0.028f,
+                center = Offset(cx, h * 0.28f)
+            )
+        }
+
+        // Крупный живой символ специализации в левом нижнем углу портрета
+        Surface(
+            shape = CircleShape,
+            color = Color(0xFF0F172A).copy(alpha = 0.88f),
+            border = BorderStroke(1.2.dp, statusTrimColor),
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(2.dp)
+                .size(22.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Text(
+                    text = preset.emojiSymbol,
+                    fontSize = 12.sp,
+                    textAlign = TextAlign.Center
+                )
+            }
+        }
+    }
+}
+
+/**
  * Универсальный компонент аватара сотрудника с поддержкой:
  * 1) Собственного фото из галереи (через Photo Picker)
- * 2) 24 смешных производственных образов (УЭСАиТМ / КИПиА / АСУТП / ОГЭ / ОГМ / ОЭН)
+ * 2) 24 живых современных производственных образов с визуализацией статуса
  * 3) Бейджа уровня прямо на аватаре (в правом нижнем углу)
  */
 @Composable
@@ -226,7 +627,7 @@ fun EmployeeAvatarWithLevelBadge(
     ) {
         Surface(
             shape = CircleShape,
-            border = BorderStroke(2.dp, ringColor),
+            border = BorderStroke(2.2.dp, ringColor),
             color = Color(preset.bgHex),
             modifier = Modifier.size(avatarSize)
         ) {
@@ -240,25 +641,14 @@ fun EmployeeAvatarWithLevelBadge(
                         .clip(CircleShape)
                 )
             } else {
-                Box(
+                ModernWorkAvatarPortrait(
+                    preset = preset,
+                    role = employee.role,
+                    level = level,
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(
-                            Brush.radialGradient(
-                                colors = listOf(
-                                    Color(preset.accentHex).copy(alpha = 0.32f),
-                                    Color(preset.bgHex)
-                                )
-                            )
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = preset.emojiSymbol,
-                        fontSize = emojiFontSize,
-                        textAlign = TextAlign.Center
-                    )
-                }
+                        .clip(CircleShape)
+                )
             }
         }
 
@@ -303,7 +693,7 @@ fun EmployeeAvatarWithLevelBadge(
 
 /**
  * Диалог выбора аватара: загрузка собственного фото через системный Photo Picker (без разрешений)
- * или выбор одного из 24 смешных производственных аватаров по специфике работы.
+ * или выбор одного из 24 живых производственных образов участка.
  */
 @Composable
 fun WorkAvatarPickerDialog(
@@ -313,12 +703,14 @@ fun WorkAvatarPickerDialog(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
-    var selectedServiceFilter by remember { mutableStateOf("Все") }
-    val serviceFilters = remember {
-        listOf("Все", "УЭСАиТМ", "КИПиА", "АСУТП", "ОГМ", "ОГЭ", "ОЭН", "ИТР", "ТБ", "Смена")
-    }
     val currentPreset = remember(employee.id, profile.avatarPresetId) {
         RpgProgressionEngine.resolveAvatarPresetForEmployee(employee, profile)
+    }
+    val userLevel = remember(profile.totalXp) {
+        RpgProgressionEngine.resolveUserLevel(profile.totalXp, GamificationConfig()).level
+    }
+    val userStatus = remember(employee.role, userLevel) {
+        RpgProgressionEngine.resolveUserStatus(employee.role, userLevel)
     }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
@@ -333,18 +725,12 @@ fun WorkAvatarPickerDialog(
         }
     }
 
-    val filteredPresets = remember(selectedServiceFilter) {
-        if (selectedServiceFilter == "Все") {
-            RpgProgressionEngine.workAvatarCatalog
-        } else {
-            RpgProgressionEngine.workAvatarCatalog.filter {
-                it.serviceTag.equals(selectedServiceFilter, ignoreCase = true)
-            }
-        }
-    }
-
     AlertDialog(
         onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+        modifier = Modifier
+            .fillMaxWidth(0.94f)
+            .padding(vertical = 16.dp),
         title = {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
@@ -353,7 +739,7 @@ fun WorkAvatarPickerDialog(
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "Загрузите своё фото или выберите один из 24 образов участка",
+                    text = "Статус: ${userStatus.titleRu} (ур. $userLevel) • Загрузите своё фото или выберите один из 24 образов",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -363,7 +749,7 @@ fun WorkAvatarPickerDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 460.dp),
+                    .heightIn(max = 500.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 // Кнопки загрузки своего фото и сброса к образу
@@ -405,35 +791,19 @@ fun WorkAvatarPickerDialog(
                     }
                 }
 
-                // Фильтр по службам
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    serviceFilters.forEach { tag ->
-                        FilterChip(
-                            selected = selectedServiceFilter == tag,
-                            onClick = { selectedServiceFilter = tag },
-                            label = { Text(tag, style = MaterialTheme.typography.labelSmall) }
-                        )
-                    }
-                }
-
-                // Список 24 смешных производственных аватаров
+                // Список 24 живых производственных аватаров (без избыточных фильтров, с полными названиями)
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f, fill = false),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(filteredPresets, key = { it.id }) { preset ->
+                    items(RpgProgressionEngine.workAvatarCatalog, key = { it.id }) { preset ->
                         val isSelected = profile.customAvatarUri.isBlank() && currentPreset.id == preset.id
                         Surface(
                             shape = RoundedCornerShape(14.dp),
                             color = if (isSelected) {
-                                Color(preset.accentHex).copy(alpha = 0.14f)
+                                Color(preset.accentHex).copy(alpha = 0.16f)
                             } else {
                                 MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
                             },
@@ -459,44 +829,27 @@ fun WorkAvatarPickerDialog(
                                     shape = CircleShape,
                                     color = Color(preset.bgHex),
                                     border = BorderStroke(2.dp, Color(preset.accentHex)),
-                                    modifier = Modifier.size(48.dp)
+                                    modifier = Modifier.size(56.dp)
                                 ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Text(
-                                            text = preset.emojiSymbol,
-                                            fontSize = 22.sp
-                                        )
-                                    }
+                                    ModernWorkAvatarPortrait(
+                                        preset = preset,
+                                        role = employee.role,
+                                        level = userLevel,
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .clip(CircleShape)
+                                    )
                                 }
                                 Column(
                                     modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Text(
-                                            text = preset.titleRu,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = FontWeight.Bold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f, fill = false)
-                                        )
-                                        Surface(
-                                            shape = RoundedCornerShape(6.dp),
-                                            color = Color(preset.accentHex).copy(alpha = 0.18f)
-                                        ) {
-                                            Text(
-                                                text = preset.serviceTag,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = Color(preset.accentHex),
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                            )
-                                        }
-                                    }
+                                    Text(
+                                        text = preset.titleRu,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
                                     Text(
                                         text = preset.subtitleRu,
                                         style = MaterialTheme.typography.bodySmall,
@@ -508,7 +861,7 @@ fun WorkAvatarPickerDialog(
                                         imageVector = Icons.Default.CheckCircle,
                                         contentDescription = "Выбрано",
                                         tint = Color(preset.accentHex),
-                                        modifier = Modifier.size(20.dp)
+                                        modifier = Modifier.size(22.dp)
                                     )
                                 }
                             }

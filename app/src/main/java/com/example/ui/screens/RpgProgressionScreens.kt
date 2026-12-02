@@ -1,6 +1,16 @@
 package com.example.ui.screens
 
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -11,43 +21,62 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AddAPhoto
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Badge
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Face
+import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Leaderboard
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MilitaryTech
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.ReportProblem
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.filled.WorkspacePremium
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -58,39 +87,451 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
 import com.example.data.model.CorporateEmployee
 import com.example.data.model.CorporateRole
 import com.example.data.model.TaskPriority
+import com.example.data.seed.CorporateSeedData
 import com.example.domain.rpg.Achievement
 import com.example.domain.rpg.EmployeeRpgProfile
 import com.example.domain.rpg.GamificationConfig
+import com.example.domain.rpg.InventoryItem
 import com.example.domain.rpg.InventoryItemCategory
 import com.example.domain.rpg.LeaderboardPrivacy
-import com.example.domain.rpg.PriorityXpRule
 import com.example.domain.rpg.Quest
 import com.example.domain.rpg.QuestCadence
 import com.example.domain.rpg.RpgProgressionEngine
 import com.example.domain.rpg.RpgWorkspaceState
 import com.example.domain.rpg.ServiceSpecialization
 import com.example.domain.rpg.SkillBranch
+import com.example.domain.rpg.UserLevel
+import com.example.domain.rpg.UserStatus
+import com.example.domain.rpg.WorkAvatarPreset
 import com.example.domain.rpg.XpTransaction
+import java.io.File
+import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material.icons.filled.Groups
+/**
+ * Сохраняет выбранное пользователем фото аватара во внутреннее хранилище приложения,
+ * масштабируя до 512x512 для мгновенной загрузки без лишнего расхода памяти.
+ */
+fun saveCustomAvatarPhotoToInternalStorage(
+    context: Context,
+    sourceUri: Uri,
+    employeeId: String
+): String? {
+    return runCatching {
+        val dir = File(context.filesDir, "avatars")
+        if (!dir.exists()) dir.mkdirs()
+        val safeId = employeeId.trim().replace(Regex("[^a-zA-Z0-9_\\-]"), "_").ifBlank { "user" }
+        val targetFile = File(dir, "avatar_${safeId}_${System.currentTimeMillis()}.jpg")
 
+        context.contentResolver.openInputStream(sourceUri)?.use { input ->
+            val original = BitmapFactory.decodeStream(input) ?: return null
+            val maxDim = 512
+            val ratio = minOf(
+                maxDim.toFloat() / original.width.coerceAtLeast(1),
+                maxDim.toFloat() / original.height.coerceAtLeast(1),
+                1f
+            )
+            val w = (original.width * ratio).roundToInt().coerceAtLeast(1)
+            val h = (original.height * ratio).roundToInt().coerceAtLeast(1)
+            val scaled = if (w != original.width || h != original.height) {
+                Bitmap.createScaledBitmap(original, w, h, true)
+            } else {
+                original
+            }
+            FileOutputStream(targetFile).use { out ->
+                scaled.compress(Bitmap.CompressFormat.JPEG, 88, out)
+            }
+        } ?: return null
+
+        // Удаляем старые файлы аватаров этого сотрудника
+        dir.listFiles()?.forEach { f ->
+            if (f.name.startsWith("avatar_${safeId}_") && f.absolutePath != targetFile.absolutePath) {
+                runCatching { f.delete() }
+            }
+        }
+        targetFile.absolutePath
+    }.getOrNull()
+}
+
+/**
+ * Универсальный компонент аватара сотрудника с поддержкой:
+ * 1) Собственного фото из галереи (через Photo Picker)
+ * 2) 24 смешных производственных образов (УЭСАиТМ / КИПиА / АСУТП / ОГЭ / ОГМ / ОЭН)
+ * 3) Бейджа уровня прямо на аватаре (в правом нижнем углу)
+ */
+@Composable
+fun EmployeeAvatarWithLevelBadge(
+    employee: CorporateEmployee,
+    profile: EmployeeRpgProfile,
+    level: Int,
+    avatarSize: Dp = 68.dp,
+    emojiFontSize: TextUnit = 28.sp,
+    showLevelBadge: Boolean = true,
+    showEditHintBadge: Boolean = false,
+    onClick: (() -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
+    val preset = remember(employee.id, profile.avatarPresetId) {
+        RpgProgressionEngine.resolveAvatarPresetForEmployee(employee, profile)
+    }
+    val equippedFrame = remember(profile.inventory.equippedFrameId) {
+        profile.inventory.equippedFrameId?.let { id ->
+            RpgProgressionEngine.inventoryCatalog.firstOrNull { it.id == id }
+        }
+    }
+    val ringColor = equippedFrame?.let { Color(it.accentHexLong) } ?: Color(preset.accentHex)
+    val customPhotoFile = remember(profile.customAvatarUri) {
+        profile.customAvatarUri.takeIf { it.isNotBlank() }?.let { path ->
+            val file = File(path.removePrefix("file://"))
+            if (file.exists() && file.length() > 0L) file else null
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .size(avatarSize + 6.dp)
+            .let { base ->
+                if (onClick != null) {
+                    base
+                        .clip(CircleShape)
+                        .clickable { onClick() }
+                } else {
+                    base
+                }
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            shape = CircleShape,
+            border = BorderStroke(2.dp, ringColor),
+            color = Color(preset.bgHex),
+            modifier = Modifier.size(avatarSize)
+        ) {
+            if (customPhotoFile != null) {
+                AsyncImage(
+                    model = customPhotoFile,
+                    contentDescription = "Аватар ${employee.shortName}",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(CircleShape)
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.radialGradient(
+                                colors = listOf(
+                                    Color(preset.accentHex).copy(alpha = 0.32f),
+                                    Color(preset.bgHex)
+                                )
+                            )
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = preset.emojiSymbol,
+                        fontSize = emojiFontSize,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+        }
+
+        if (showLevelBadge) {
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.primary,
+                border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.surface),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .testTag("avatar_level_badge_${employee.id}")
+            ) {
+                Text(
+                    text = "$level",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                )
+            }
+        } else if (showEditHintBadge) {
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primary,
+                border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.surface),
+                modifier = Modifier
+                    .size(22.dp)
+                    .align(Alignment.BottomEnd)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Default.Edit,
+                        contentDescription = "Сменить аватар",
+                        tint = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.size(12.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Диалог выбора аватара: загрузка собственного фото через системный Photo Picker (без разрешений)
+ * или выбор одного из 24 смешных производственных аватаров по специфике работы.
+ */
+@Composable
+fun WorkAvatarPickerDialog(
+    employee: CorporateEmployee,
+    profile: EmployeeRpgProfile,
+    onSelectAvatar: (avatarPresetId: String, customAvatarUri: String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    var selectedServiceFilter by remember { mutableStateOf("Все") }
+    val serviceFilters = remember {
+        listOf("Все", "УЭСАиТМ", "КИПиА", "АСУТП", "ОГМ", "ОГЭ", "ОЭН", "ИТР", "ТБ", "Смена")
+    }
+    val currentPreset = remember(employee.id, profile.avatarPresetId) {
+        RpgProgressionEngine.resolveAvatarPresetForEmployee(employee, profile)
+    }
+
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            val savedPath = saveCustomAvatarPhotoToInternalStorage(context, uri, employee.id)
+            if (!savedPath.isNullOrBlank()) {
+                onSelectAvatar(profile.avatarPresetId.ifBlank { currentPreset.id }, savedPath)
+                onDismiss()
+            }
+        }
+    }
+
+    val filteredPresets = remember(selectedServiceFilter) {
+        if (selectedServiceFilter == "Все") {
+            RpgProgressionEngine.workAvatarCatalog
+        } else {
+            RpgProgressionEngine.workAvatarCatalog.filter {
+                it.serviceTag.equals(selectedServiceFilter, ignoreCase = true)
+            }
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "Аватар и производственный образ",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "Загрузите своё фото или выберите один из 24 образов участка",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 460.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                // Кнопки загрузки своего фото и сброса к образу
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = {
+                            photoPickerLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("avatar_picker_upload_photo_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.AddAPhoto,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Своё фото", style = MaterialTheme.typography.labelLarge)
+                    }
+
+                    if (profile.customAvatarUri.isNotBlank()) {
+                        OutlinedButton(
+                            onClick = {
+                                onSelectAvatar(currentPreset.id, "")
+                            },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("avatar_picker_clear_photo_button")
+                        ) {
+                            Text("Убрать фото", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
+
+                // Фильтр по службам
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    serviceFilters.forEach { tag ->
+                        FilterChip(
+                            selected = selectedServiceFilter == tag,
+                            onClick = { selectedServiceFilter = tag },
+                            label = { Text(tag, style = MaterialTheme.typography.labelSmall) }
+                        )
+                    }
+                }
+
+                // Список 24 смешных производственных аватаров
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(filteredPresets, key = { it.id }) { preset ->
+                        val isSelected = profile.customAvatarUri.isBlank() && currentPreset.id == preset.id
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (isSelected) {
+                                Color(preset.accentHex).copy(alpha = 0.14f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                            },
+                            border = BorderStroke(
+                                width = if (isSelected) 2.dp else 1.dp,
+                                color = if (isSelected) Color(preset.accentHex) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable {
+                                    onSelectAvatar(preset.id, "")
+                                    onDismiss()
+                                }
+                                .testTag("avatar_preset_item_${preset.id}")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = Color(preset.bgHex),
+                                    border = BorderStroke(2.dp, Color(preset.accentHex)),
+                                    modifier = Modifier.size(48.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(
+                                            text = preset.emojiSymbol,
+                                            fontSize = 22.sp
+                                        )
+                                    }
+                                }
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = preset.titleRu,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = Color(preset.accentHex).copy(alpha = 0.18f)
+                                        ) {
+                                            Text(
+                                                text = preset.serviceTag,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = Color(preset.accentHex),
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = preset.subtitleRu,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                if (isSelected) {
+                                    Icon(
+                                        imageVector = Icons.Default.CheckCircle,
+                                        contentDescription = "Выбрано",
+                                        tint = Color(preset.accentHex),
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Закрыть")
+            }
+        }
+    )
+}
+
+/**
+ * Главный экран «Прогресс» (РПГ и Рейтинг), разбитый на 3 независимых внутренних таба:
+ * - Таб 1 «Мой прогресс»: Личная карточка, серия, репутация (со сворачиваемой историей), мои квесты и достижения.
+ * - Таб 2 «Рейтинг»: Компактный список сотрудников участка с фильтрами, Топ-3 / Показать всех, лог XP.
+ * - Таб 3 «Инвентарь и Навыки»: Сетка предметов (2 колонки, LazyVerticalGrid) и дерево навыков.
+ * Каждый таб скроллится независимо.
+ */
 @Composable
 fun RpgProgressionScreen(
     activeEmployee: CorporateEmployee,
@@ -103,95 +544,8 @@ fun RpgProgressionScreen(
     onUseStreakRecovery: () -> Unit,
     onActivatePrestige: () -> Unit,
     onSetLeaderboardPrivacy: (LeaderboardPrivacy) -> Unit,
-    onAdjustEmployeeRpg: (CorporateEmployee, Int, Int, String) -> Unit
-) {
-    val viewerProfile = remember(rpgState, activeEmployee) {
-        rpgState.profileForEmployee(activeEmployee)
-    }
-    val viewerLevel = remember(viewerProfile.totalXp, rpgState.config) {
-        RpgProgressionEngine.resolveUserLevel(viewerProfile.totalXp, rpgState.config)
-    }
-    val viewerStatus = remember(activeEmployee.role, viewerLevel.level) {
-        RpgProgressionEngine.resolveUserStatus(activeEmployee.role, viewerLevel.level)
-    }
-
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .testTag("rpg_progression_screen_list"),
-        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 36.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        item {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    Text(
-                        text = "РПГ и Рейтинг",
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    Text(
-                        text = "${rpgState.currentSeason.titleRu} • Уровень ${viewerLevel.level} (${viewerStatus.titleRu})",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .size(42.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Color(0xFFD97706).copy(alpha = 0.14f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.EmojiEvents,
-                        contentDescription = null,
-                        tint = Color(0xFFD97706),
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-            }
-        }
-
-        item {
-            RpgProgressionHubContent(
-                activeEmployee = activeEmployee,
-                availableEmployees = availableEmployees,
-                rpgState = rpgState,
-                currentEpochDay = currentEpochDay,
-                onUpgradeSkill = onUpgradeSkill,
-                onResetSkillsForSeason = onResetSkillsForSeason,
-                onEquipInventoryItem = onEquipInventoryItem,
-                onUseStreakRecovery = onUseStreakRecovery,
-                onActivatePrestige = onActivatePrestige,
-                onSetLeaderboardPrivacy = onSetLeaderboardPrivacy,
-                onAdjustEmployeeRpg = onAdjustEmployeeRpg
-            )
-        }
-    }
-}
-
-@Composable
-fun RpgProgressionHubContent(
-    activeEmployee: CorporateEmployee,
-    availableEmployees: List<CorporateEmployee>,
-    rpgState: RpgWorkspaceState,
-    currentEpochDay: Long,
-    onUpgradeSkill: (String) -> Unit,
-    onResetSkillsForSeason: () -> Unit,
-    onEquipInventoryItem: (String) -> Unit,
-    onUseStreakRecovery: () -> Unit,
-    onActivatePrestige: () -> Unit,
-    onSetLeaderboardPrivacy: (LeaderboardPrivacy) -> Unit,
-    onAdjustEmployeeRpg: (CorporateEmployee, Int, Int, String) -> Unit
+    onAdjustEmployeeRpg: (CorporateEmployee, Int, Int, String) -> Unit,
+    onUpdateAvatar: (String, String) -> Unit = { _, _ -> }
 ) {
     val viewerProfile = remember(rpgState, activeEmployee) {
         rpgState.profileForEmployee(activeEmployee)
@@ -206,12 +560,15 @@ fun RpgProgressionHubContent(
         RpgProgressionEngine.resolveSitePersonnelForBriefStats(activeEmployee, availableEmployees, rpgState)
     }
 
+    var selectedTab by remember { mutableIntStateOf(0) } // 0 = Мой прогресс, 1 = Рейтинг, 2 = Инвентарь и Навыки
     var inspectedEmployeeId by remember(activeEmployee.id) { mutableStateOf(activeEmployee.id) }
     val targetEmployee = remember(inspectedEmployeeId, visibleEmployees, activeEmployee) {
         visibleEmployees.firstOrNull { it.id == inspectedEmployeeId } ?: activeEmployee
     }
     val isSelf = targetEmployee.id == activeEmployee.id
-    val profile = rpgState.profileForEmployee(targetEmployee)
+    val profile = remember(rpgState, targetEmployee) {
+        rpgState.profileForEmployee(targetEmployee)
+    }
     val userLevel = remember(profile.totalXp, rpgState.config) {
         RpgProgressionEngine.resolveUserLevel(profile.totalXp, rpgState.config)
     }
@@ -219,101 +576,165 @@ fun RpgProgressionHubContent(
         RpgProgressionEngine.resolveUserStatus(targetEmployee.role, userLevel.level)
     }
 
-    var selectedSubtab by remember { mutableIntStateOf(0) } // 0=Профиль, 1=Навыки, 2=Квесты и Награды, 3=Рейтинг и Лог, 4=Персонал участка
     var adjustTarget by remember { mutableStateOf<CorporateEmployee?>(null) }
     var showPrestigeConfirm by remember { mutableStateOf(false) }
     var showResetConfirm by remember { mutableStateOf(false) }
+    var showAvatarPicker by remember { mutableStateOf(false) }
+    var showFullProfileDetailsDialog by remember { mutableStateOf(false) }
+
+    val tabTitles = listOf("Мой прогресс", "Рейтинг", "Инвентарь и Навыки")
 
     Column(
         modifier = Modifier
-            .fillMaxWidth()
-            .testTag("rpg_progression_hub"),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .fillMaxSize()
+            .testTag("rpg_progression_screen_list")
     ) {
-        if (visibleEmployees.size > 1) {
-            RpgEmployeeSelectorBar(
-                employees = visibleEmployees,
-                selectedEmployeeId = targetEmployee.id,
-                selfId = activeEmployee.id,
-                onSelect = { inspectedEmployeeId = it }
-            )
+        // Верхняя панель с 3 внутренними табами
+        Surface(
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 1.dp,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                // Если просматриваем чужой профиль из рейтинга — компактная плашка возврата к своему профилю
+                if (!isSelf) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { inspectedEmployeeId = activeEmployee.id }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Обзор профиля: ${targetEmployee.shortName}",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                            Text(
+                                text = "Вернуться к себе ›",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                }
+
+                TabRow(
+                    selectedTabIndex = selectedTab,
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    contentColor = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("rpg_internal_tab_row")
+                ) {
+                    tabTitles.forEachIndexed { index, title ->
+                        Tab(
+                            selected = selectedTab == index,
+                            onClick = { selectedTab = index },
+                            text = {
+                                Text(
+                                    text = title,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = if (selectedTab == index) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
+                            modifier = Modifier.testTag("rpg_subtab_$index")
+                        )
+                    }
+                }
+            }
         }
 
-        RpgHeroSummaryCard(
-            targetEmployee = targetEmployee,
-            isSelf = isSelf,
-            canAdjust = RpgProgressionEngine.canAdjustProgression(activeEmployee),
-            profile = profile,
-            level = userLevel,
-            status = userStatus,
-            config = rpgState.config,
-            onRequestAdjust = { adjustTarget = targetEmployee },
-            onRequestPrestige = { showPrestigeConfirm = true }
-        )
-
-        RpgSitePersonnelBriefStatsSection(
-            viewer = activeEmployee,
-            viewerLevel = viewerLevel,
-            siteStatsUnlocked = siteStatsUnlocked,
-            siteEmployees = visibleEmployees,
-            rpgState = rpgState,
-            selectedEmployeeId = targetEmployee.id,
-            forceExpanded = selectedSubtab == 4,
-            onSelectEmployee = { empId ->
-                inspectedEmployeeId = empId
-            },
-            onRequestAdjust = { emp -> adjustTarget = emp }
-        )
-
-        RpgSubtabSwitcher(
-            selectedSubtab = selectedSubtab,
-            onSelect = { selectedSubtab = it }
-        )
-
-        when (selectedSubtab) {
-            0 -> RpgProfileAndStreakTab(
-                profile = profile,
-                config = rpgState.config,
-                isSelf = isSelf,
-                onUseStreakRecovery = onUseStreakRecovery,
-                onEquipItem = onEquipInventoryItem
-            )
-            1 -> RpgSkillsTreeTab(
-                targetEmployee = targetEmployee,
-                profile = profile,
-                rpgState = rpgState,
-                isSelf = isSelf,
-                onUpgradeSkill = onUpgradeSkill,
-                onRequestReset = { showResetConfirm = true }
-            )
-            2 -> RpgQuestsAndAchievementsTab(
-                targetEmployee = targetEmployee,
-                profile = profile,
-                rpgState = rpgState,
-                currentEpochDay = currentEpochDay
-            )
-            3 -> RpgLeaderboardAndLogTab(
-                viewer = activeEmployee,
-                targetEmployee = targetEmployee,
-                availableEmployees = availableEmployees,
-                profile = profile,
-                rpgState = rpgState,
-                isSelf = isSelf,
-                onSetPrivacy = onSetLeaderboardPrivacy
-            )
-            else -> {
-                // Вкладка «Персонал участка» раскрывает карточки краткой статистики выше; дополнительно показываем сводный рейтинг участка
-                RpgLeaderboardAndLogTab(
-                    viewer = activeEmployee,
+        // Независимый скролл для каждого из 3 табов
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .weight(1f)
+        ) {
+            when (selectedTab) {
+                0 -> RpgMyProgressTabContent(
                     targetEmployee = targetEmployee,
-                    availableEmployees = visibleEmployees,
+                    isSelf = isSelf,
+                    canAdjust = RpgProgressionEngine.canAdjustProgression(activeEmployee),
+                    profile = profile,
+                    level = userLevel,
+                    status = userStatus,
+                    rpgState = rpgState,
+                    currentEpochDay = currentEpochDay,
+                    onOpenAvatarPicker = { if (isSelf) showAvatarPicker = true },
+                    onOpenProfileDetails = { showFullProfileDetailsDialog = true },
+                    onJumpToSkillsTab = { selectedTab = 2 },
+                    onRequestAdjust = { adjustTarget = targetEmployee },
+                    onRequestPrestige = { showPrestigeConfirm = true },
+                    onUseStreakRecovery = onUseStreakRecovery
+                )
+
+                1 -> RpgRatingTabContent(
+                    viewer = activeEmployee,
+                    viewerLevel = viewerLevel,
+                    targetEmployee = targetEmployee,
+                    siteStatsUnlocked = siteStatsUnlocked,
+                    siteEmployees = visibleEmployees,
+                    allAvailableEmployees = availableEmployees,
                     profile = profile,
                     rpgState = rpgState,
                     isSelf = isSelf,
+                    onSelectEmployee = { empId ->
+                        inspectedEmployeeId = empId
+                    },
+                    onInspectEmployeeInProgressTab = { empId ->
+                        inspectedEmployeeId = empId
+                        selectedTab = 0
+                    },
+                    onRequestAdjust = { emp -> adjustTarget = emp },
                     onSetPrivacy = onSetLeaderboardPrivacy
+                )
+
+                2 -> RpgInventoryAndSkillsGridTabContent(
+                    targetEmployee = targetEmployee,
+                    profile = profile,
+                    userLevel = userLevel.level,
+                    rpgState = rpgState,
+                    isSelf = isSelf,
+                    onOpenAvatarPicker = { if (isSelf) showAvatarPicker = true },
+                    onEquipItem = onEquipInventoryItem,
+                    onUpgradeSkill = onUpgradeSkill,
+                    onRequestReset = { showResetConfirm = true }
                 )
             }
         }
+    }
+
+    if (showAvatarPicker) {
+        WorkAvatarPickerDialog(
+            employee = activeEmployee,
+            profile = viewerProfile,
+            onSelectAvatar = onUpdateAvatar,
+            onDismiss = { showAvatarPicker = false }
+        )
+    }
+
+    if (showFullProfileDetailsDialog) {
+        EmployeeFullOrganizationDetailDialog(
+            employee = targetEmployee,
+            profile = profile,
+            level = userLevel,
+            status = userStatus,
+            seasonTitle = rpgState.currentSeason.titleRu,
+            onOpenAvatarPicker = {
+                showFullProfileDetailsDialog = false
+                if (isSelf) showAvatarPicker = true
+            },
+            onDismiss = { showFullProfileDetailsDialog = false }
+        )
     }
 
     adjustTarget?.let { target ->
@@ -383,372 +804,312 @@ fun RpgProgressionHubContent(
     }
 }
 
+/**
+ * Встраиваемый контент прогрессии (для совместимости с другими экранами).
+ */
 @Composable
-private fun RpgSitePersonnelBriefStatsSection(
-    viewer: CorporateEmployee,
-    viewerLevel: com.example.domain.rpg.UserLevel,
-    siteStatsUnlocked: Boolean,
-    siteEmployees: List<CorporateEmployee>,
+fun RpgProgressionHubContent(
+    activeEmployee: CorporateEmployee,
+    availableEmployees: List<CorporateEmployee>,
     rpgState: RpgWorkspaceState,
-    selectedEmployeeId: String,
-    forceExpanded: Boolean,
-    onSelectEmployee: (String) -> Unit,
-    onRequestAdjust: (CorporateEmployee) -> Unit
+    currentEpochDay: Long,
+    onUpgradeSkill: (String) -> Unit,
+    onResetSkillsForSeason: () -> Unit,
+    onEquipInventoryItem: (String) -> Unit,
+    onUseStreakRecovery: () -> Unit,
+    onActivatePrestige: () -> Unit,
+    onSetLeaderboardPrivacy: (LeaderboardPrivacy) -> Unit,
+    onAdjustEmployeeRpg: (CorporateEmployee, Int, Int, String) -> Unit,
+    onUpdateAvatar: (String, String) -> Unit = { _, _ -> }
 ) {
-    val cleanSub = remember(viewer.groupName) {
-        com.example.data.seed.CorporateSeedData.sanitizeSubdivisionName(viewer.groupName)
-    }
-    val cleanSite = remember(viewer.siteName, cleanSub) {
-        com.example.data.seed.CorporateSeedData.sanitizeSiteOrLocation(
-            raw = viewer.siteName,
-            fallbackSubdivision = cleanSub
-        )
-    }
-    val unlockLvl = RpgProgressionEngine.SITE_PERSONNEL_STATS_UNLOCK_LEVEL
-    val xpForLevel3 = remember(rpgState.config) {
-        rpgState.config.xpRequiredForLevel(unlockLvl)
-    }
-    var isExpanded by remember { mutableStateOf(true) }
-    val effectiveExpanded = isExpanded || forceExpanded
-
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(
-            1.dp,
-            if (siteStatsUnlocked) MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
-            else MaterialTheme.colorScheme.outlineVariant
-        ),
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .testTag("rpg_site_personnel_stats_section")
+            .heightIn(min = 560.dp, max = 920.dp)
+            .testTag("rpg_progression_hub")
     ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(enabled = siteStatsUnlocked) { isExpanded = !isExpanded }
-                    .testTag("rpg_site_personnel_stats_header"),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(
-                        imageVector = if (siteStatsUnlocked) Icons.Default.Groups else Icons.Default.Lock,
-                        contentDescription = null,
-                        tint = if (siteStatsUnlocked) MaterialTheme.colorScheme.primary else Color(0xFFD97706),
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = "Краткая статистика персонала участка ($cleanSite)",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = if (siteStatsUnlocked) {
-                                "Сотрудников участка: ${siteEmployees.size} • Нажмите на карточку для обзора профиля"
-                            } else {
-                                "Открывается для рабочих и ИТР после получения $unlockLvl-го уровня"
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = if (siteStatsUnlocked) {
-                            Color(0xFF15803D).copy(alpha = 0.14f)
-                        } else {
-                            Color(0xFFD97706).copy(alpha = 0.14f)
-                        }
-                    ) {
-                        Text(
-                            text = if (siteStatsUnlocked) {
-                                "Открыто • Ур.${viewerLevel.level}"
-                            } else {
-                                "Ур.${viewerLevel.level}/$unlockLvl"
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = if (siteStatsUnlocked) Color(0xFF15803D) else Color(0xFFB45309),
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
-                    }
-                    if (siteStatsUnlocked) {
-                        Icon(
-                            imageVector = if (effectiveExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                            contentDescription = if (effectiveExpanded) "Свернуть" else "Развернуть",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-
-            if (!siteStatsUnlocked) {
-                val remainingXp = (xpForLevel3 - viewerLevel.totalXp).coerceAtLeast(0)
-                val progressTo3 = if (xpForLevel3 <= 0) 1f else (viewerLevel.totalXp.toFloat() / xpForLevel3.toFloat()).coerceIn(0f, 1f)
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = "Прогресс до $unlockLvl-го уровня",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = "${viewerLevel.totalXp} / $xpForLevel3 XP (осталось $remainingXp XP)",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    LinearProgressIndicator(
-                        progress = { progressTo3 },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(7.dp)
-                            .clip(RoundedCornerShape(4.dp)),
-                        color = Color(0xFFD97706),
-                        trackColor = MaterialTheme.colorScheme.surfaceVariant
-                    )
-                    Text(
-                        text = "Выполняйте и сдавайте задачи в срок, чтобы достичь $unlockLvl-го уровня и открыть карточки краткой статистики коллег со своего участка ($cleanSite).",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            } else if (effectiveExpanded) {
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                val sortedSiteEmployees = remember(siteEmployees, rpgState) {
-                    siteEmployees.sortedWith(
-                        compareByDescending<CorporateEmployee> { emp ->
-                            rpgState.profileForEmployee(emp).totalXp
-                        }.thenBy { it.fullName }
-                    )
-                }
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.testTag("rpg_site_personnel_cards_list")
-                ) {
-                    sortedSiteEmployees.forEach { emp ->
-                        val empProfile = rpgState.profileForEmployee(emp)
-                        val empLevel = RpgProgressionEngine.resolveUserLevel(empProfile.totalXp, rpgState.config)
-                        val empStatus = RpgProgressionEngine.resolveUserStatus(emp.role, empLevel.level)
-                        val isSelectedEmp = emp.id == selectedEmployeeId
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(16.dp))
-                                .clickable { onSelectEmployee(emp.id) }
-                                .testTag("rpg_site_card_${emp.id}")
-                        ) {
-                            RpgHeroSummaryCard(
-                                targetEmployee = emp,
-                                isSelf = emp.id == viewer.id,
-                                canAdjust = RpgProgressionEngine.canAdjustProgression(viewer) && isSelectedEmp,
-                                profile = empProfile,
-                                level = empLevel,
-                                status = empStatus,
-                                config = rpgState.config,
-                                onRequestAdjust = { onRequestAdjust(emp) },
-                                onRequestPrestige = {}
-                            )
-                        }
-                    }
-                }
-            }
-        }
+        RpgProgressionScreen(
+            activeEmployee = activeEmployee,
+            availableEmployees = availableEmployees,
+            rpgState = rpgState,
+            currentEpochDay = currentEpochDay,
+            onUpgradeSkill = onUpgradeSkill,
+            onResetSkillsForSeason = onResetSkillsForSeason,
+            onEquipInventoryItem = onEquipInventoryItem,
+            onUseStreakRecovery = onUseStreakRecovery,
+            onActivatePrestige = onActivatePrestige,
+            onSetLeaderboardPrivacy = onSetLeaderboardPrivacy,
+            onAdjustEmployeeRpg = onAdjustEmployeeRpg,
+            onUpdateAvatar = onUpdateAvatar
+        )
     }
 }
 
+/**
+ * ТАБ 1: «Мой прогресс»
+ * - Личная карточка (крупный аватар с бейджем уровня, должность 1 строкой, контрастный прогресс-бар XP,
+ *   яркая акцентная кнопка SP, мелкий серый текст бонуса ранга с иконкой (i))
+ * - Серия и Репутация (две равные карточки-плитки с крупными цифрами)
+ * - Сворачиваемая «История репутации» (Expandable Card) с иконками действий и семантическими цветами +3/-2
+ * - Активные квесты и достижения
+ */
 @Composable
-private fun RpgEmployeeSelectorBar(
-    employees: List<CorporateEmployee>,
-    selectedEmployeeId: String,
-    selfId: String,
-    onSelect: (String) -> Unit
+private fun RpgMyProgressTabContent(
+    targetEmployee: CorporateEmployee,
+    isSelf: Boolean,
+    canAdjust: Boolean,
+    profile: EmployeeRpgProfile,
+    level: UserLevel,
+    status: UserStatus,
+    rpgState: RpgWorkspaceState,
+    currentEpochDay: Long,
+    onOpenAvatarPicker: () -> Unit,
+    onOpenProfileDetails: () -> Unit,
+    onJumpToSkillsTab: () -> Unit,
+    onRequestAdjust: () -> Unit,
+    onRequestPrestige: () -> Unit,
+    onUseStreakRecovery: () -> Unit
 ) {
-    Row(
+    LazyColumn(
         modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+            .fillMaxSize()
+            .testTag("rpg_tab_my_progress_list"),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        employees.forEach { emp ->
-            val selected = emp.id == selectedEmployeeId
-            FilterChip(
-                selected = selected,
-                onClick = { onSelect(emp.id) },
-                label = {
-                    val tag = if (emp.id == selfId) " (Вы)" else " • ${emp.role.shortTitleRu}"
-                    Text("${emp.shortName}$tag", maxLines = 1)
-                },
-                modifier = Modifier.testTag("rpg_emp_chip_${emp.id}")
+        item {
+            RpgHeroSummaryCard(
+                targetEmployee = targetEmployee,
+                isSelf = isSelf,
+                canAdjust = canAdjust,
+                profile = profile,
+                level = level,
+                status = status,
+                config = rpgState.config,
+                onOpenAvatarPicker = onOpenAvatarPicker,
+                onOpenProfileDetails = onOpenProfileDetails,
+                onClickSpButton = onJumpToSkillsTab,
+                onRequestAdjust = onRequestAdjust,
+                onRequestPrestige = onRequestPrestige
+            )
+        }
+
+        item {
+            RpgReputationAndStreakSection(
+                profile = profile,
+                config = rpgState.config,
+                isSelf = isSelf,
+                onUseStreakRecovery = onUseStreakRecovery
+            )
+        }
+
+        item {
+            RpgQuestsAndAchievementsSection(
+                targetEmployee = targetEmployee,
+                profile = profile,
+                rpgState = rpgState,
+                currentEpochDay = currentEpochDay
             )
         }
     }
 }
 
+/**
+ * Обновлённая карточка профиля (Таб 1 «Мой прогресс»):
+ * - Крупный аватар (68.dp) с бейджем уровня прямо на аватаре
+ * - Имя: titleMedium (Bold)
+ * - Должность и участок сокращены до одной строки (bodyMedium), полное название ООО... вынесено в детальный профиль
+ * - Контрастный прогресс-бар XP
+ * - Яркая акцентная кнопка с очками навыков (SP), переключающая на вкладку «Инвентарь и Навыки»
+ * - Мелкий серый текст бонуса ранга с иконкой информации (i)
+ */
 @Composable
 private fun RpgHeroSummaryCard(
     targetEmployee: CorporateEmployee,
     isSelf: Boolean,
     canAdjust: Boolean,
     profile: EmployeeRpgProfile,
-    level: com.example.domain.rpg.UserLevel,
-    status: com.example.domain.rpg.UserStatus,
+    level: UserLevel,
+    status: UserStatus,
     config: GamificationConfig,
+    onOpenAvatarPicker: () -> Unit,
+    onOpenProfileDetails: () -> Unit,
+    onClickSpButton: () -> Unit,
     onRequestAdjust: () -> Unit,
     onRequestPrestige: () -> Unit
 ) {
-    val equippedFrame = profile.inventory.equippedFrameId?.let { id ->
-        RpgProgressionEngine.inventoryCatalog.firstOrNull { it.id == id }
+    val cleanSub = remember(targetEmployee.groupName) {
+        CorporateSeedData.sanitizeSubdivisionName(targetEmployee.groupName)
     }
-    val equippedTitle = profile.inventory.equippedTitleId?.let { id ->
-        RpgProgressionEngine.inventoryCatalog.firstOrNull { it.id == id }
+    val cleanPos = remember(targetEmployee.position, targetEmployee.role) {
+        CorporateSeedData.sanitizePositionName(targetEmployee.position, targetEmployee.role)
     }
-    val equippedBadge = profile.inventory.equippedBadgeId?.let { id ->
-        RpgProgressionEngine.inventoryCatalog.firstOrNull { it.id == id }
+    val cleanSite = remember(targetEmployee.siteName, cleanSub) {
+        CorporateSeedData.sanitizeSiteOrLocation(
+            raw = targetEmployee.siteName,
+            fallbackSubdivision = cleanSub
+        )
     }
-    val borderColor = equippedFrame?.let { Color(it.accentHexLong) } ?: MaterialTheme.colorScheme.outlineVariant
-    val borderWidth = if (equippedFrame != null) 2.dp else 1.dp
+    val avatarPreset = remember(targetEmployee.id, profile.avatarPresetId) {
+        RpgProgressionEngine.resolveAvatarPresetForEmployee(targetEmployee, profile)
+    }
+    val equippedTitle = remember(profile.inventory.equippedTitleId) {
+        profile.inventory.equippedTitleId?.let { id ->
+            RpgProgressionEngine.inventoryCatalog.firstOrNull { it.id == id }
+        }
+    }
 
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(borderWidth, borderColor),
-        modifier = Modifier.fillMaxWidth()
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("rpg_hero_profile_card")
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.weight(1f)
+                // Крупный аватар с бейджем уровня прямо на аватаре
+                EmployeeAvatarWithLevelBadge(
+                    employee = targetEmployee,
+                    profile = profile,
+                    level = level.level,
+                    avatarSize = 68.dp,
+                    emojiFontSize = 30.sp,
+                    showLevelBadge = true,
+                    onClick = if (isSelf) onOpenAvatarPicker else onOpenProfileDetails,
+                    modifier = Modifier.testTag("rpg_hero_avatar")
+                )
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        border = BorderStroke(2.dp, borderColor),
-                        modifier = Modifier.size(48.dp)
+                    Text(
+                        text = targetEmployee.fullName,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+
+                    // Статус + роль + престиж
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text(
-                                text = "${level.level}",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
-                        }
-                    }
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = targetEmployee.fullName,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                        RoleStatusBadgeChip(
+                            role = targetEmployee.role,
+                            customLabel = "${status.titleRu} • ${targetEmployee.role.shortTitleRu}"
                         )
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
+                        if (profile.prestige.prestigeLevel > 0) {
                             Surface(
                                 shape = RoundedCornerShape(6.dp),
-                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                                color = Color(0xFFD97706).copy(alpha = 0.16f)
                             ) {
                                 Text(
-                                    text = "${status.titleRu} • ${targetEmployee.role.shortTitleRu}",
+                                    text = profile.prestige.emblemTitle,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color(0xFFB45309),
+                                    fontWeight = FontWeight.Bold,
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                 )
                             }
-                            if (profile.prestige.prestigeLevel > 0) {
-                                Surface(
-                                    shape = RoundedCornerShape(6.dp),
-                                    color = Color(0xFFD97706).copy(alpha = 0.15f)
-                                ) {
-                                    Text(
-                                        text = profile.prestige.emblemTitle,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = Color(0xFFB45309),
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                    )
-                                }
-                            }
                         }
-                        if (equippedTitle != null || equippedBadge != null) {
-                            Text(
-                                text = listOfNotNull(equippedTitle?.nameRu, equippedBadge?.nameRu).joinToString(" • "),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color(0xFF7C3AED),
-                                fontWeight = FontWeight.Medium
-                            )
-                        }
-                        val cleanSub = com.example.data.seed.CorporateSeedData.sanitizeSubdivisionName(targetEmployee.groupName)
-                        val cleanPos = com.example.data.seed.CorporateSeedData.sanitizePositionName(targetEmployee.position, targetEmployee.role)
-                        val cleanSite = com.example.data.seed.CorporateSeedData.sanitizeSiteOrLocation(
-                            raw = targetEmployee.siteName,
-                            fallbackSubdivision = cleanSub
-                        )
-                        Text(
-                            text = "${com.example.data.seed.CorporateSeedData.DEFAULT_ORG_NAME}, $cleanSub, $cleanPos, Участок: $cleanSite",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
                     }
-                }
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = Color(0xFF15803D).copy(alpha = 0.12f)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
+
+                    // Должность и участок строго одной строкой
+                    Text(
+                        text = "$cleanPos • $cleanSite",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("rpg_hero_single_line_position")
+                    )
+
+                    // Образ аватара / экипированный титул + кнопка детального профиля
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
-                            text = "${profile.skillPointsAvailable} SP",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = Color(0xFF15803D)
+                            text = equippedTitle?.nameRu ?: "«${avatarPreset.titleRu}»",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
                         )
+                        if (isSelf) {
+                            Text(
+                                text = "• Изменить образ",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable { onOpenAvatarPicker() }
+                                    .padding(horizontal = 4.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
+
+                // Яркая акцентная кликабельная кнопка очков навыков (SP)
+                Surface(
+                    onClick = onClickSpButton,
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.primary,
+                    shadowElevation = 2.dp,
+                    modifier = Modifier.testTag("rpg_sp_accent_button")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(1.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Bolt,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = "${profile.skillPointsAvailable} SP",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
+                        }
                         Text(
-                            text = "навыки",
+                            text = "навыки ›",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.9f)
                         )
                     }
                 }
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            // Контрастный блок прогресс-бара XP
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
                         text = if (level.isMaxLevel) {
@@ -756,33 +1117,73 @@ private fun RpgHeroSummaryCard(
                         } else {
                             "Уровень ${level.level} → ${level.level + 1}"
                         },
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
                         text = if (level.isMaxLevel) {
-                            "${level.totalXp} XP • Сезон: ${profile.seasonXp} XP"
+                            "${level.totalXp} XP • Сезон: ${profile.seasonXp}"
                         } else {
                             "${level.totalXp} / ${level.nextLevelXp} XP (Сезон: ${profile.seasonXp})"
                         },
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                LinearProgressIndicator(
-                    progress = { level.progressFraction },
+
+                // Высококонтрастный прогресс-бар
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(8.dp)
-                        .clip(RoundedCornerShape(4.dp)),
-                    color = MaterialTheme.colorScheme.primary,
-                    trackColor = MaterialTheme.colorScheme.surfaceVariant
-                )
-                Text(
-                    text = "Бонус ранга: ${status.perkRu}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                        .height(11.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f))
+                        .border(
+                            width = 1.dp,
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
+                            shape = RoundedCornerShape(6.dp)
+                        )
+                ) {
+                    LinearProgressIndicator(
+                        progress = { level.progressFraction.coerceIn(0.03f, 1f) },
+                        modifier = Modifier.fillMaxSize(),
+                        color = MaterialTheme.colorScheme.primary,
+                        trackColor = Color.Transparent
+                    )
+                }
+
+                // Мелкий серый текст бонуса ранга с иконкой информации (i)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { onOpenProfileDetails() }
+                        .padding(vertical = 2.dp)
+                        .testTag("rpg_rank_bonus_info_row"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Info,
+                        contentDescription = "Информация о профиле и бонусе ранга",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Text(
+                        text = "Бонус ранга: ${status.perkRu}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = "Реквизиты ›",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
             }
 
             if (canAdjust || (isSelf && level.isMaxLevel)) {
@@ -823,129 +1224,226 @@ private fun RpgHeroSummaryCard(
     }
 }
 
+/**
+ * Диалог детальной информации о профиле сотрудника (куда вынесено полное название организации ООО...,
+ * подразделение, участок и подробности ранга, чтобы не перегружать карточку).
+ */
 @Composable
-private fun RpgSubtabSwitcher(
-    selectedSubtab: Int,
-    onSelect: (Int) -> Unit
+private fun EmployeeFullOrganizationDetailDialog(
+    employee: CorporateEmployee,
+    profile: EmployeeRpgProfile,
+    level: UserLevel,
+    status: UserStatus,
+    seasonTitle: String,
+    onOpenAvatarPicker: () -> Unit,
+    onDismiss: () -> Unit
 ) {
-    val tabs = listOf(
-        "Серия и Инвентарь",
-        "Навыки (5 веток)",
-        "Квесты и Награды",
-        "Рейтинг и Лог",
-        "Персонал участка"
-    )
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        tabs.forEachIndexed { index, title ->
-            FilterChip(
-                selected = selectedSubtab == index,
-                onClick = { onSelect(index) },
-                label = { Text(title, maxLines = 1) },
-                modifier = Modifier.testTag("rpg_subtab_$index")
-            )
+    val cleanSub = CorporateSeedData.sanitizeSubdivisionName(employee.groupName)
+    val cleanPos = CorporateSeedData.sanitizePositionName(employee.position, employee.role)
+    val cleanSite = CorporateSeedData.sanitizeSiteOrLocation(employee.siteName, cleanSub)
+    val preset = RpgProgressionEngine.resolveAvatarPresetForEmployee(employee, profile)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                EmployeeAvatarWithLevelBadge(
+                    employee = employee,
+                    profile = profile,
+                    level = level.level,
+                    avatarSize = 52.dp,
+                    emojiFontSize = 22.sp
+                )
+                Column {
+                    Text(
+                        text = employee.fullName,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Образ: «${preset.titleRu}»",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Организация: ${CorporateSeedData.DEFAULT_ORG_NAME}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = "Подразделение: $cleanSub",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Text(
+                    text = "Участок / служба: $cleanSite",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Text(
+                    text = "Должность: $cleanPos (${employee.role.titleRu})",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                Text(
+                    text = "Ранг: ${status.titleRu} (Уровень ${level.level})",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = "Бонус ранга: ${status.perkRu}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = "Текущий сезон: $seasonTitle",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onOpenAvatarPicker) {
+                Text("Сменить аватар")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Закрыть")
+            }
         }
-    }
+    )
 }
 
+/**
+ * Рефакторинг блока «Репутация и Серия»:
+ * - Две равные карточки-плитки («Серия» и «Репутация») с акцентом на крупных цифрах (1 дн., 65/100)
+ *   и мелкими серыми подписями («Рекорд: 1 дн.», «Надёжный исполнитель»).
+ * - Сворачиваемый блок «История репутации» (Expandable Card) с кнопкой «Показать историю (N)»,
+ *   иконками действий, серым текстом и семантическими цветами зеленый/красный только для цифр +3/-2.
+ */
 @Composable
-private fun RpgProfileAndStreakTab(
+private fun RpgReputationAndStreakSection(
     profile: EmployeeRpgProfile,
     config: GamificationConfig,
     isSelf: Boolean,
-    onUseStreakRecovery: () -> Unit,
-    onEquipItem: (String) -> Unit
+    onUseStreakRecovery: () -> Unit
 ) {
     val streakMult = RpgProgressionEngine.streakMultiplierFor(profile.streak.currentDays, config)
     val repColor = when {
-        profile.reputation.score >= 75 -> Color(0xFF15803D)
-        profile.reputation.score >= 45 -> Color(0xFFD97706)
-        else -> Color(0xFFB91C1C)
+        profile.reputation.score >= 75 -> Color(0xFF16A34A)
+        profile.reputation.score >= 45 -> MaterialTheme.colorScheme.primary
+        else -> Color(0xFFDC2626)
     }
+    var isHistoryExpanded by remember { mutableStateOf(false) }
 
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        // Streak & Reputation Cards
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        // Две равные карточки-плитки: Серия и Репутация
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            // Плитка 1: Серия
             Surface(
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(16.dp),
                 color = MaterialTheme.colorScheme.surface,
                 border = BorderStroke(
                     1.dp,
-                    if (profile.streak.isAtRisk) Color(0xFFD97706) else MaterialTheme.colorScheme.outlineVariant
+                    if (profile.streak.isAtRisk) Color(0xFFD97706) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
                 ),
-                modifier = Modifier.weight(1f)
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("rpg_streak_tile")
             ) {
                 Column(
-                    modifier = Modifier.padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         Icon(
-                            Icons.Default.LocalFireDepartment,
-                            contentDescription = "Серия смен",
+                            imageVector = Icons.Default.LocalFireDepartment,
+                            contentDescription = "Серия",
                             tint = Color(0xFFD97706),
                             modifier = Modifier.size(18.dp)
                         )
-                        Text("Серия смен", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                    }
-                    Text(
-                        text = "${profile.streak.currentDays} дн. (×$streakMult)",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = Color(0xFFD97706)
-                    )
-                    Text(
-                        text = "Рекорд: ${profile.streak.bestDays} дн. • Жетоны: ${profile.inventory.streakRecoveryTokens}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    if (profile.streak.isAtRisk) {
                         Text(
-                            text = "Под угрозой сброса!",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color(0xFFB91C1C),
-                            fontWeight = FontWeight.Bold
+                            text = "Серия",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
+                    Text(
+                        text = "${profile.streak.currentDays} дн.",
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = if (profile.streak.isAtRisk) {
+                            "Риск сброса! Рекорд: ${profile.streak.bestDays} дн."
+                        } else {
+                            "Рекорд: ${profile.streak.bestDays} дн. • ×$streakMult"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (profile.streak.isAtRisk) Color(0xFFDC2626) else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
 
+            // Плитка 2: Репутация
             Surface(
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(16.dp),
                 color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.weight(1f)
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("rpg_reputation_tile")
             ) {
                 Column(
-                    modifier = Modifier.padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         Icon(
-                            Icons.Default.Shield,
+                            imageVector = Icons.Default.Shield,
                             contentDescription = "Репутация",
                             tint = repColor,
                             modifier = Modifier.size(18.dp)
                         )
-                        Text("Репутация", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = "Репутация",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                     Text(
-                        text = "${profile.reputation.score} / 100",
-                        style = MaterialTheme.typography.titleMedium,
+                        text = "${profile.reputation.score}/100",
+                        style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.ExtraBold,
-                        color = repColor
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
                         text = profile.reputation.tierTitleRu,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -962,354 +1460,111 @@ private fun RpgProfileAndStreakTab(
             ) {
                 Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(6.dp))
-                Text("Восстановить серию (-1 жетон)")
+                Text("Восстановить серию (-1 жетон, доступно: ${profile.inventory.streakRecoveryTokens})")
             }
         }
 
+        // Сворачиваемый блок «История репутации» (Expandable Card)
         if (profile.reputation.history.isNotEmpty()) {
+            val historyCount = profile.reputation.history.size
             Surface(
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(16.dp),
                 color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth()
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("rpg_reputation_history_card")
             ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        text = "История репутации (${profile.reputation.history.size})",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold
-                    )
-                    profile.reputation.history.take(5).forEach { entry ->
-                        val deltaStr = if (entry.delta >= 0) "+${entry.delta}" else "${entry.delta}"
-                        val deltaClr = if (entry.delta >= 0) Color(0xFF15803D) else Color(0xFFB91C1C)
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = entry.reason.ifBlank { "Изменение репутации" },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "$deltaStr (→ ${entry.resultingScore})",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = deltaClr
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // Inventory / Cosmetics Section
-        Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(
-                modifier = Modifier.padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Text(
-                    text = "Инвентарь и персонализация (${profile.inventory.ownedItemIds.size}/${RpgProgressionEngine.inventoryCatalog.size})",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold
-                )
-                RpgProgressionEngine.inventoryCatalog.forEach { item ->
-                    val owned = item.id in profile.inventory.ownedItemIds
-                    val equipped = when (item.category) {
-                        InventoryItemCategory.BADGE -> profile.inventory.equippedBadgeId == item.id
-                        InventoryItemCategory.AVATAR_FRAME -> profile.inventory.equippedFrameId == item.id
-                        InventoryItemCategory.TITLE -> profile.inventory.equippedTitleId == item.id
-                        InventoryItemCategory.THEME -> false
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = if (owned) {
-                            Color(item.accentHexLong).copy(alpha = 0.08f)
-                        } else {
-                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
-                        },
-                        border = BorderStroke(
-                            1.dp,
-                            if (equipped) Color(item.accentHexLong) else MaterialTheme.colorScheme.outlineVariant
-                        ),
-                        modifier = Modifier.fillMaxWidth()
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { isHistoryExpanded = !isHistoryExpanded }
+                            .testTag("rpg_reputation_history_toggle"),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Text(
-                                        text = item.nameRu,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = if (owned) Color(item.accentHexLong) else MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    Text(
-                                        text = "• ${item.category.titleRu}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                Text(
-                                    text = item.descriptionRu,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            if (owned && isSelf) {
-                                OutlinedButton(
-                                    onClick = { onEquipItem(item.id) },
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                    modifier = Modifier
-                                        .heightIn(min = 40.dp)
-                                        .testTag("rpg_equip_${item.id}")
-                                ) {
-                                    Text(if (equipped) "Снять" else "Надеть", style = MaterialTheme.typography.labelSmall)
-                                }
-                            } else if (!owned) {
-                                Icon(
-                                    Icons.Default.Lock,
-                                    contentDescription = "Не получено",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun RpgSkillsTreeTab(
-    targetEmployee: CorporateEmployee,
-    profile: EmployeeRpgProfile,
-    rpgState: RpgWorkspaceState,
-    isSelf: Boolean,
-    onUpgradeSkill: (String) -> Unit,
-    onRequestReset: () -> Unit
-) {
-    val defaultService = remember(targetEmployee) {
-        RpgProgressionEngine.resolveEmployeeServiceSpecialization(targetEmployee)
-    }
-    var selectedService by remember(defaultService) { mutableStateOf(defaultService) }
-
-    val canResetThisSeason = isSelf &&
-        profile.skillPointsSpent > 0 &&
-        profile.seasonSkillResetDoneForSeasonId != rpgState.currentSeason.id
-
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(
-                modifier = Modifier.padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Дерево навыков (Доступно: ${profile.skillPointsAvailable} SP)",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "Авто-распределение опыта от типа задач (физ. труд, АСУТП/электрика, документация, ТБ/ирония) + ручная прокачка за SP",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    if (isSelf) {
-                        OutlinedButton(
-                            onClick = onRequestReset,
-                            enabled = canResetThisSeason,
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                            modifier = Modifier.testTag("rpg_reset_skills_button")
-                        ) {
+                            Icon(
+                                imageVector = Icons.Default.History,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
                             Text(
-                                text = if (profile.seasonSkillResetDoneForSeasonId == rpgState.currentSeason.id) {
-                                    "Сброс исп."
+                                text = if (isHistoryExpanded) {
+                                    "Скрыть историю ($historyCount)"
                                 } else {
-                                    "Сброс (-${rpgState.config.seasonalResetSpPenalty} SP)"
+                                    "Показать историю ($historyCount)"
                                 },
-                                style = MaterialTheme.typography.labelSmall
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                         }
-                    }
-                }
-
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-
-                Text(
-                    text = "Специализация службы (адаптация названий навыков):",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    ServiceSpecialization.entries.forEach { svc ->
-                        FilterChip(
-                            selected = selectedService == svc,
-                            onClick = { selectedService = svc },
-                            label = { Text(svc.shortTitleRu, style = MaterialTheme.typography.labelSmall) },
-                            modifier = Modifier.testTag("rpg_service_chip_${svc.code}")
+                        Icon(
+                            imageVector = if (isHistoryExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                            contentDescription = if (isHistoryExpanded) "Свернуть" else "Развернуть",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                }
-                Text(
-                    text = "${selectedService.fullTitleRu}: ${selectedService.descriptionRu}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary
-                )
-            }
-        }
 
-        SkillBranch.entries.forEach { branch ->
-            val branchSkills = RpgProgressionEngine.skillCatalog.filter { it.branch == branch }
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = branch.titleRu,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    Text(
-                        text = branch.subtitleRu,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    branchSkills.forEach { def ->
-                        val currentLvl = profile.skills.firstOrNull { it.skillId == def.id }?.level ?: 0
-                        val prereqOk = def.prerequisiteSkillId == null ||
-                            (profile.skills.firstOrNull { it.skillId == def.prerequisiteSkillId }?.level ?: 0) >= 1
-                        val roleOk = targetEmployee.role.hierarchyWeight >= def.minRoleWeight
-                        val canUpgrade = isSelf &&
-                            profile.skillPointsAvailable > 0 &&
-                            currentLvl < def.maxLevel &&
-                            prereqOk &&
-                            roleOk
-                        val resolvedTitle = def.titleForService(selectedService)
-                        val resolvedDesc = def.descriptionForService(selectedService)
-
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (def.isHumorousOrPenaltySkill) {
-                                Color(0xFFD97706).copy(alpha = 0.08f)
-                            } else {
-                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f)
-                            },
-                            modifier = Modifier.fillMaxWidth()
+                    AnimatedVisibility(visible = isHistoryExpanded) {
+                        Column(
+                            modifier = Modifier.padding(top = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.padding(10.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Row(
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            text = "$resolvedTitle ($currentLvl/${def.maxLevel})",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = FontWeight.SemiBold,
-                                            modifier = Modifier.weight(1f, fill = false)
-                                        )
-                                        if (def.isHumorousOrPenaltySkill) {
-                                            Surface(
-                                                shape = RoundedCornerShape(4.dp),
-                                                color = Color(0xFFD97706).copy(alpha = 0.16f)
-                                            ) {
-                                                Text(
-                                                    text = "Ирония / Авто",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = Color(0xFFB45309),
-                                                    fontWeight = FontWeight.Bold,
-                                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                                                )
-                                            }
-                                        }
-                                    }
-                                    Text(
-                                        text = resolvedDesc,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    if (!roleOk) {
-                                        Text(
-                                            text = "Требуется роль ИТР и выше",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = Color(0xFFB91C1C)
-                                        )
-                                    } else if (!prereqOk && def.prerequisiteSkillId != null) {
-                                        val reqTitle = RpgProgressionEngine.skillCatalog
-                                            .firstOrNull { it.id == def.prerequisiteSkillId }
-                                            ?.titleForService(selectedService)
-                                            ?: def.prerequisiteSkillId
-                                        Text(
-                                            text = "Требуется базовый навык: $reqTitle",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = Color(0xFFD97706)
-                                        )
-                                    }
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                            profile.reputation.history.take(12).forEach { entry ->
+                                val isPositive = entry.delta >= 0
+                                val deltaStr = if (isPositive) "+${entry.delta}" else "${entry.delta}"
+                                val deltaClr = if (isPositive) Color(0xFF16A34A) else Color(0xFFDC2626)
+                                val reasonLower = entry.reason.lowercase()
+                                val actionIcon: ImageVector = when {
+                                    reasonLower.contains("квест") -> Icons.Default.AutoAwesome
+                                    reasonLower.contains("достиж") -> Icons.Default.EmojiEvents
+                                    reasonLower.contains("отклон") || reasonLower.contains("перенос") || entry.delta < 0 ->
+                                        Icons.Default.ReportProblem
+                                    reasonLower.contains("подтверж") || reasonLower.contains("приёмк") ->
+                                        Icons.Default.Verified
+                                    else -> Icons.Default.CheckCircle
                                 }
-                                if (isSelf) {
-                                    Button(
-                                        onClick = { onUpgradeSkill(def.id) },
-                                        enabled = canUpgrade,
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                        modifier = Modifier
-                                            .heightIn(min = 40.dp)
-                                            .testTag("rpg_upgrade_${def.id}")
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        modifier = Modifier.weight(1f)
                                     ) {
+                                        Icon(
+                                            imageVector = actionIcon,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(16.dp)
+                                        )
                                         Text(
-                                            text = if (currentLvl >= def.maxLevel) "Макс" else "+1 ур.",
-                                            style = MaterialTheme.typography.labelSmall
+                                            text = entry.reason.ifBlank { "Изменение репутации" },
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                     }
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Text(
+                                        text = deltaStr,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = deltaClr
+                                    )
                                 }
                             }
                         }
@@ -1320,32 +1575,51 @@ private fun RpgSkillsTreeTab(
     }
 }
 
+/**
+ * Секция активных квестов и достижений (внутри Таба 1 «Мой прогресс»).
+ */
 @Composable
-private fun RpgQuestsAndAchievementsTab(
+private fun RpgQuestsAndAchievementsSection(
     targetEmployee: CorporateEmployee,
     profile: EmployeeRpgProfile,
     rpgState: RpgWorkspaceState,
     currentEpochDay: Long
 ) {
     val weekNum = currentEpochDay / 7L
-    val availableQuests = RpgProgressionEngine.questCatalog.filter {
-        targetEmployee.role.hierarchyWeight >= it.minRoleWeight
+    val availableQuests = remember(targetEmployee.role) {
+        RpgProgressionEngine.questCatalog.filter {
+            targetEmployee.role.hierarchyWeight >= it.minRoleWeight
+        }
     }
+    var showAllAchievements by remember { mutableStateOf(false) }
 
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        // Карточка: Мои квесты
         Surface(
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(16.dp),
             color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
-                modifier = Modifier.padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    Text("Активные квесты", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.AutoAwesome,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text(
+                        text = "Мои квесты",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
                 availableQuests.forEach { quest ->
                     val periodKey = when (quest.cadence) {
@@ -1362,29 +1636,1118 @@ private fun RpgQuestsAndAchievementsTab(
             }
         }
 
+        // Карточка: Достижения
         Surface(
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(16.dp),
             color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
             modifier = Modifier.fillMaxWidth()
         ) {
+            val unlockedMap = profile.achievements.associateBy { it.achievementId }
+            val allAchievements = RpgProgressionEngine.achievementCatalog
+            val displayedAchievements = if (showAllAchievements) allAchievements else allAchievements.take(4)
+
             Column(
-                modifier = Modifier.padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                val unlockedMap = profile.achievements.associateBy { it.achievementId }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Icon(Icons.Default.EmojiEvents, contentDescription = null, tint = Color(0xFFD97706))
-                    Text(
-                        text = "Достижения (${unlockedMap.size}/${RpgProgressionEngine.achievementCatalog.size})",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold
-                    )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.EmojiEvents,
+                            contentDescription = null,
+                            tint = Color(0xFFD97706),
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = "Достижения (${unlockedMap.size}/${allAchievements.size})",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    if (allAchievements.size > 4) {
+                        TextButton(onClick = { showAllAchievements = !showAllAchievements }) {
+                            Text(
+                                text = if (showAllAchievements) "Свернуть" else "Показать все",
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
+                    }
                 }
-                RpgProgressionEngine.achievementCatalog.forEach { ach ->
+
+                displayedAchievements.forEach { ach ->
                     AchievementRowCard(
                         achievement = ach,
                         unlocked = unlockedMap.containsKey(ach.id)
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * ТАБ 2: «Рейтинг»
+ * - Список сотрудников участка с фильтрами (Все, Руководители/ИТР, Рабочие)
+ * - Компактные карточки сотрудников без лишних цветных рамок:
+ *   Аватар с бейджем уровня, Имя (titleMedium Bold) + цветной бейдж (Chip) «Руководитель» / «ИТР» рядом с именем,
+ *   Должность одной строкой (bodyMedium), компактный прогресс-бар XP и кол-во SP.
+ * - По умолчанию отображается Топ-3, остальные скрыты за кнопку «Показать всех (N)».
+ * - Сохранено правило открытия краткой статистики персонала участка после получения 3-го уровня для рабочих и ИТР.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun RpgRatingTabContent(
+    viewer: CorporateEmployee,
+    viewerLevel: UserLevel,
+    targetEmployee: CorporateEmployee,
+    siteStatsUnlocked: Boolean,
+    siteEmployees: List<CorporateEmployee>,
+    allAvailableEmployees: List<CorporateEmployee>,
+    profile: EmployeeRpgProfile,
+    rpgState: RpgWorkspaceState,
+    isSelf: Boolean,
+    onSelectEmployee: (String) -> Unit,
+    onInspectEmployeeInProgressTab: (String) -> Unit,
+    onRequestAdjust: (CorporateEmployee) -> Unit,
+    onSetPrivacy: (LeaderboardPrivacy) -> Unit
+) {
+    val cleanSub = remember(viewer.groupName) {
+        CorporateSeedData.sanitizeSubdivisionName(viewer.groupName)
+    }
+    val cleanSite = remember(viewer.siteName, cleanSub) {
+        CorporateSeedData.sanitizeSiteOrLocation(
+            raw = viewer.siteName,
+            fallbackSubdivision = cleanSub
+        )
+    }
+    val unlockLvl = RpgProgressionEngine.SITE_PERSONNEL_STATS_UNLOCK_LEVEL
+    val xpForLevel3 = remember(rpgState.config) {
+        rpgState.config.xpRequiredForLevel(unlockLvl)
+    }
+
+    var roleFilter by remember { mutableIntStateOf(0) } // 0 = Все, 1 = Руководители и ИТР, 2 = Рабочие
+    var showAllEmployees by remember { mutableStateOf(false) }
+    var isXpLogExpanded by remember { mutableStateOf(false) }
+
+    val sortedSiteEmployees = remember(siteEmployees, rpgState, roleFilter) {
+        siteEmployees
+            .filter { emp ->
+                when (roleFilter) {
+                    1 -> emp.role != CorporateRole.WORKER
+                    2 -> emp.role == CorporateRole.WORKER
+                    else -> true
+                }
+            }
+            .sortedWith(
+                compareByDescending<CorporateEmployee> { emp ->
+                    rpgState.profileForEmployee(emp).totalXp
+                }.thenBy { it.fullName }
+            )
+    }
+
+    val displayedEmployees = remember(sortedSiteEmployees, showAllEmployees) {
+        if (showAllEmployees || sortedSiteEmployees.size <= 3) {
+            sortedSiteEmployees
+        } else {
+            sortedSiteEmployees.take(3)
+        }
+    }
+
+    val empTransactions = remember(rpgState.transactions, targetEmployee.id, targetEmployee.email) {
+        val canonicalId = com.example.data.model.SiteMemberDocument.canonicalMemberId(targetEmployee.id, targetEmployee.email)
+        val normId = targetEmployee.id.trim().replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
+        val validIds = setOf(targetEmployee.id, canonicalId, normId)
+        rpgState.transactions.filter { it.employeeId in validIds }.take(20)
+    }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("rpg_tab_rating_list"),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // Заголовок участка, фильтры и проверка 3-го уровня для рабочих и ИТР
+        item {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("rpg_site_personnel_stats_section")
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("rpg_site_personnel_stats_header"),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = if (siteStatsUnlocked) Icons.Default.Groups else Icons.Default.Lock,
+                                contentDescription = null,
+                                tint = if (siteStatsUnlocked) MaterialTheme.colorScheme.primary else Color(0xFFD97706),
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = "Рейтинг участка ($cleanSite)",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = if (siteStatsUnlocked) {
+                                        "${rpgState.currentSeason.titleRu} • Участников: ${siteEmployees.size}"
+                                    } else {
+                                        "Краткая статистика коллег открывается с $unlockLvl-го уровня"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (siteStatsUnlocked) {
+                                Color(0xFF16A34A).copy(alpha = 0.14f)
+                            } else {
+                                Color(0xFFD97706).copy(alpha = 0.14f)
+                            }
+                        ) {
+                            Text(
+                                text = if (siteStatsUnlocked) {
+                                    "Ур.${viewerLevel.level}"
+                                } else {
+                                    "Ур.${viewerLevel.level}/$unlockLvl"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (siteStatsUnlocked) Color(0xFF16A34A) else Color(0xFFB45309),
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+
+                    if (!siteStatsUnlocked) {
+                        val remainingXp = (xpForLevel3 - viewerLevel.totalXp).coerceAtLeast(0)
+                        val progressTo3 = if (xpForLevel3 <= 0) 1f else (viewerLevel.totalXp.toFloat() / xpForLevel3.toFloat()).coerceIn(0f, 1f)
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "Прогресс до $unlockLvl-го уровня",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = "${viewerLevel.totalXp} / $xpForLevel3 XP (осталось $remainingXp XP)",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            LinearProgressIndicator(
+                                progress = { progressTo3 },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(8.dp)
+                                    .clip(RoundedCornerShape(4.dp)),
+                                color = Color(0xFFD97706),
+                                trackColor = MaterialTheme.colorScheme.surfaceVariant
+                            )
+                            Text(
+                                text = "После получения $unlockLvl-го уровня для рабочих и ИТР открывается краткая статистика и рейтинг персонала своего участка ($cleanSite).",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    } else {
+                        // Фильтры списка сотрудников участка
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            val filterLabels = listOf(
+                                "Все (${siteEmployees.size})",
+                                "ИТР и Руководители",
+                                "Рабочие"
+                            )
+                            filterLabels.forEachIndexed { idx, label ->
+                                FilterChip(
+                                    selected = roleFilter == idx,
+                                    onClick = { roleFilter = idx },
+                                    label = { Text(label, style = MaterialTheme.typography.labelMedium) },
+                                    modifier = Modifier.testTag("rpg_rating_filter_$idx")
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Компактные карточки сотрудников (Топ-3 по умолчанию + кнопка «Показать всех»)
+        if (siteStatsUnlocked) {
+            items(displayedEmployees, key = { it.id }) { emp ->
+                val rankIndex = sortedSiteEmployees.indexOfFirst { it.id == emp.id } + 1
+                val empProfile = rpgState.profileForEmployee(emp)
+                val empLevel = RpgProgressionEngine.resolveUserLevel(empProfile.totalXp, rpgState.config)
+                val empStatus = RpgProgressionEngine.resolveUserStatus(emp.role, empLevel.level)
+                val canAdjustEmp = RpgProgressionEngine.canAdjustProgression(viewer)
+
+                CompactEmployeeRatingCard(
+                    rankPosition = rankIndex,
+                    employee = emp,
+                    isSelf = emp.id == viewer.id,
+                    isSelected = emp.id == targetEmployee.id,
+                    profile = empProfile,
+                    level = empLevel,
+                    status = empStatus,
+                    canAdjust = canAdjustEmp,
+                    onClick = {
+                        onSelectEmployee(emp.id)
+                        onInspectEmployeeInProgressTab(emp.id)
+                    },
+                    onRequestAdjust = { onRequestAdjust(emp) }
+                )
+            }
+
+            if (sortedSiteEmployees.size > 3) {
+                item {
+                    OutlinedButton(
+                        onClick = { showAllEmployees = !showAllEmployees },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("rpg_rating_show_all_button")
+                    ) {
+                        Icon(
+                            imageVector = if (showAllEmployees) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (showAllEmployees) {
+                                "Показать только Топ-3"
+                            } else {
+                                "Показать всех (${sortedSiteEmployees.size})"
+                            },
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+        }
+
+        // Настройки приватности и сворачиваемый Журнал транзакций XP
+        item {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    if (isSelf) {
+                        Text(
+                            text = "Приватность в рейтинге участка:",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            LeaderboardPrivacy.entries.forEach { priv ->
+                                FilterChip(
+                                    selected = profile.leaderboardPrivacy == priv,
+                                    onClick = { onSetPrivacy(priv) },
+                                    label = { Text(priv.titleRu, style = MaterialTheme.typography.labelSmall) },
+                                    modifier = Modifier.testTag("rpg_privacy_${priv.code}")
+                                )
+                            }
+                        }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { isXpLogExpanded = !isXpLogExpanded }
+                            .testTag("rpg_xp_log_toggle"),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.History,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "Журнал начислений XP (${empTransactions.size})",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        Icon(
+                            imageVector = if (isXpLogExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    AnimatedVisibility(visible = isXpLogExpanded) {
+                        Column(
+                            modifier = Modifier.padding(top = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (empTransactions.isEmpty()) {
+                                Text(
+                                    text = "Пока нет начислений XP. Завершите или подтвердите задачу, чтобы получить опыт.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            } else {
+                                empTransactions.forEach { tx ->
+                                    XpTransactionRow(tx = tx)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Компактная карточка сотрудника для Таба «Рейтинг»:
+ * - Убраны тяжелые цветные обводки вокруг карточек
+ * - Оставлены только: Аватар с уровнем, Имя (titleMedium Bold), цветной бейдж статуса («Руководитель» и др.) рядом с именем,
+ *   Должность одной строкой (bodyMedium), Компактный прогресс-бар XP и кол-во SP.
+ */
+@Composable
+private fun CompactEmployeeRatingCard(
+    rankPosition: Int,
+    employee: CorporateEmployee,
+    isSelf: Boolean,
+    isSelected: Boolean,
+    profile: EmployeeRpgProfile,
+    level: UserLevel,
+    status: UserStatus,
+    canAdjust: Boolean,
+    onClick: () -> Unit,
+    onRequestAdjust: () -> Unit
+) {
+    val cleanSub = remember(employee.groupName) {
+        CorporateSeedData.sanitizeSubdivisionName(employee.groupName)
+    }
+    val cleanPos = remember(employee.position, employee.role) {
+        CorporateSeedData.sanitizePositionName(employee.position, employee.role)
+    }
+    val cleanSite = remember(employee.siteName, cleanSub) {
+        CorporateSeedData.sanitizeSiteOrLocation(
+            raw = employee.siteName,
+            fallbackSubdivision = cleanSub
+        )
+    }
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = if (isSelf) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.22f)
+        } else {
+            MaterialTheme.colorScheme.surface
+        },
+        border = BorderStroke(
+            width = 1.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .clickable { onClick() }
+            .testTag("rpg_site_card_${employee.id}")
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                // Аватар с бейджем уровня прямо на нём
+                EmployeeAvatarWithLevelBadge(
+                    employee = employee,
+                    profile = profile,
+                    level = level.level,
+                    avatarSize = 52.dp,
+                    emojiFontSize = 23.sp,
+                    showLevelBadge = true
+                )
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    // Имя + цветной бейдж статуса (Руководитель / Старший ИТР / Рабочий) рядом с именем
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "#$rankPosition ${employee.shortName}",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        RoleStatusBadgeChip(
+                            role = employee.role,
+                            customLabel = if (employee.role.isAdminOrHead) "Руководитель" else status.titleRu
+                        )
+                    }
+
+                    // Должность и участок строго одной строкой
+                    Text(
+                        text = "$cleanPos • $cleanSite",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                // Компактный бейдж количества SP
+                Column(
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                    ) {
+                        Text(
+                            text = "${profile.skillPointsAvailable} SP",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
+                    }
+                    if (canAdjust) {
+                        IconButton(
+                            onClick = onRequestAdjust,
+                            modifier = Modifier.size(28.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Tune,
+                                contentDescription = "Корректировка XP",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Компактный прогресс-бар XP
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                LinearProgressIndicator(
+                    progress = { level.progressFraction.coerceIn(0.03f, 1f) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(6.dp)
+                        .clip(RoundedCornerShape(3.dp)),
+                    color = MaterialTheme.colorScheme.primary,
+                    trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
+                )
+                Text(
+                    text = "${level.totalXp}/${level.nextLevelXp} XP",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Цветной бейдж (Chip) для выделения статуса сотрудника («Руководитель», «ИТР», «Рабочий») рядом с именем
+ * вместо тяжелых цветных рамок вокруг всей карточки.
+ */
+@Composable
+private fun RoleStatusBadgeChip(
+    role: CorporateRole,
+    customLabel: String
+) {
+    val (bgColor, textColor) = when (role) {
+        CorporateRole.ADMIN, CorporateRole.HEAD ->
+            Color(0xFFD97706).copy(alpha = 0.16f) to Color(0xFFD97706)
+        CorporateRole.ITR ->
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.14f) to MaterialTheme.colorScheme.primary
+        CorporateRole.WORKER ->
+            Color(0xFF16A34A).copy(alpha = 0.14f) to Color(0xFF16A34A)
+    }
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = bgColor
+    ) {
+        Text(
+            text = customLabel,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+            color = textColor,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+        )
+    }
+}
+
+/**
+ * ТАБ 3: «Инвентарь и Навыки»
+ * - Инвентарь переведён в сетку LazyVerticalGrid с 2 колонками.
+ * - Карточка предмета: визуальная иконка предмета, чистое название БЕЗ дублирования типа (просто «Знак допуска»),
+ *   короткое условие получения, кнопка «Надеть»/«Снять» или иконка замка.
+ * - Закрытые (заблокированные) предметы полупрозрачные (opacity 0.5f); условие получения для них раскрывается по клику.
+ * - Ниже в этом же табе расположено дерево навыков (5 веток) с фильтрацией по службам.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun RpgInventoryAndSkillsGridTabContent(
+    targetEmployee: CorporateEmployee,
+    profile: EmployeeRpgProfile,
+    userLevel: Int,
+    rpgState: RpgWorkspaceState,
+    isSelf: Boolean,
+    onOpenAvatarPicker: () -> Unit,
+    onEquipItem: (String) -> Unit,
+    onUpgradeSkill: (String) -> Unit,
+    onRequestReset: () -> Unit
+) {
+    val defaultService = remember(targetEmployee) {
+        RpgProgressionEngine.resolveEmployeeServiceSpecialization(targetEmployee)
+    }
+    var selectedService by remember(defaultService) { mutableStateOf(defaultService) }
+    var revealedLockedItemIds by remember { mutableStateOf(setOf<String>()) }
+
+    val canResetThisSeason = isSelf &&
+        profile.skillPointsSpent > 0 &&
+        profile.seasonSkillResetDoneForSeasonId != rpgState.currentSeason.id
+
+    val avatarPreset = remember(targetEmployee.id, profile.avatarPresetId) {
+        RpgProgressionEngine.resolveAvatarPresetForEmployee(targetEmployee, profile)
+    }
+
+    LazyVerticalGrid(
+        columns = GridCells.Fixed(2),
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("rpg_tab_inventory_skills_grid"),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // Карточка выбора аватара (фото или 24 смешных производственных образа)
+        item(span = { GridItemSpan(2) }) {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    EmployeeAvatarWithLevelBadge(
+                        employee = targetEmployee,
+                        profile = profile,
+                        level = userLevel,
+                        avatarSize = 56.dp,
+                        emojiFontSize = 24.sp,
+                        showLevelBadge = true,
+                        onClick = if (isSelf) onOpenAvatarPicker else null
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Text(
+                            text = if (profile.customAvatarUri.isNotBlank()) {
+                                "Установлено личное фото"
+                            } else {
+                                "Образ: «${avatarPreset.titleRu}»"
+                            },
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = avatarPreset.subtitleRu,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (isSelf) {
+                        OutlinedButton(
+                            onClick = onOpenAvatarPicker,
+                            modifier = Modifier
+                                .heightIn(min = 44.dp)
+                                .testTag("rpg_open_avatar_picker_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Face,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Образ", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
+            }
+        }
+
+        // Заголовок сетки инвентаря
+        item(span = { GridItemSpan(2) }) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Инвентарь (${profile.inventory.ownedItemIds.size}/${RpgProgressionEngine.inventoryCatalog.size})",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "Нажмите на закрытый предмет для условия",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        // Сетка предметов инвентаря (2 колонки)
+        items(
+            items = RpgProgressionEngine.inventoryCatalog,
+            key = { it.id }
+        ) { item ->
+            val owned = item.id in profile.inventory.ownedItemIds
+            val equipped = when (item.category) {
+                InventoryItemCategory.BADGE -> profile.inventory.equippedBadgeId == item.id
+                InventoryItemCategory.AVATAR_FRAME -> profile.inventory.equippedFrameId == item.id
+                InventoryItemCategory.TITLE -> profile.inventory.equippedTitleId == item.id
+                InventoryItemCategory.THEME -> false
+            }
+            val showLockedCondition = item.id in revealedLockedItemIds
+
+            InventoryGridItemCard(
+                item = item,
+                owned = owned,
+                equipped = equipped,
+                isSelf = isSelf,
+                showLockedCondition = showLockedCondition,
+                onToggleRevealCondition = {
+                    revealedLockedItemIds = if (showLockedCondition) {
+                        revealedLockedItemIds - item.id
+                    } else {
+                        revealedLockedItemIds + item.id
+                    }
+                },
+                onEquip = { onEquipItem(item.id) }
+            )
+        }
+
+        // Шапка дерева навыков (на всю ширину 2 колонок)
+        item(span = { GridItemSpan(2) }) {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp)
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Дерево навыков (Доступно: ${profile.skillPointsAvailable} SP)",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Авто-прокачка от характера задач + ручное улучшение за SP",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (isSelf) {
+                            OutlinedButton(
+                                onClick = onRequestReset,
+                                enabled = canResetThisSeason,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                modifier = Modifier.testTag("rpg_reset_skills_button")
+                            ) {
+                                Text(
+                                    text = if (profile.seasonSkillResetDoneForSeasonId == rpgState.currentSeason.id) {
+                                        "Сброс исп."
+                                    } else {
+                                        "Сброс (-${rpgState.config.seasonalResetSpPenalty} SP)"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        ServiceSpecialization.entries.forEach { svc ->
+                            FilterChip(
+                                selected = selectedService == svc,
+                                onClick = { selectedService = svc },
+                                label = { Text(svc.shortTitleRu, style = MaterialTheme.typography.labelSmall) },
+                                modifier = Modifier.testTag("rpg_service_chip_${svc.code}")
+                            )
+                        }
+                    }
+                    Text(
+                        text = "${selectedService.fullTitleRu}: ${selectedService.descriptionRu}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+        }
+
+        // 5 веток навыков (каждая ветка занимает 2 колонки)
+        items(
+            items = SkillBranch.entries,
+            key = { it.code },
+            span = { GridItemSpan(2) }
+        ) { branch ->
+            val branchSkills = remember(branch) {
+                RpgProgressionEngine.skillCatalog.filter { it.branch == branch }
+            }
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = branch.titleRu,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = branch.subtitleRu,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    branchSkills.forEach { def ->
+                        val currentLvl = profile.skills.firstOrNull { it.skillId == def.id }?.level ?: 0
+                        val prereqOk = def.prerequisiteSkillId == null ||
+                            (profile.skills.firstOrNull { it.skillId == def.prerequisiteSkillId }?.level ?: 0) >= 1
+                        val roleOk = targetEmployee.role.hierarchyWeight >= def.minRoleWeight
+                        val canUpgrade = isSelf &&
+                            profile.skillPointsAvailable > 0 &&
+                            currentLvl < def.maxLevel &&
+                            prereqOk &&
+                            roleOk
+                        val resolvedTitle = def.titleForService(selectedService)
+                        val resolvedDesc = def.descriptionForService(selectedService)
+
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (def.isHumorousOrPenaltySkill) {
+                                Color(0xFFD97706).copy(alpha = 0.08f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f)
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "$resolvedTitle ($currentLvl/${def.maxLevel})",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                        if (def.isHumorousOrPenaltySkill) {
+                                            Surface(
+                                                shape = RoundedCornerShape(6.dp),
+                                                color = Color(0xFFD97706).copy(alpha = 0.16f)
+                                            ) {
+                                                Text(
+                                                    text = "Ирония / Авто",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = Color(0xFFB45309),
+                                                    fontWeight = FontWeight.Bold,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Text(
+                                        text = resolvedDesc,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    if (!roleOk) {
+                                        Text(
+                                            text = "Требуется роль ИТР и выше",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = Color(0xFFDC2626)
+                                        )
+                                    } else if (!prereqOk && def.prerequisiteSkillId != null) {
+                                        val reqTitle = RpgProgressionEngine.skillCatalog
+                                            .firstOrNull { it.id == def.prerequisiteSkillId }
+                                            ?.titleForService(selectedService)
+                                            ?: def.prerequisiteSkillId
+                                        Text(
+                                            text = "Требуется базовый навык: $reqTitle",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = Color(0xFFD97706)
+                                        )
+                                    }
+                                }
+                                if (isSelf) {
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Button(
+                                        onClick = { onUpgradeSkill(def.id) },
+                                        enabled = canUpgrade,
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                        modifier = Modifier
+                                            .heightIn(min = 42.dp)
+                                            .testTag("rpg_upgrade_${def.id}")
+                                    ) {
+                                        Text(
+                                            text = if (currentLvl >= def.maxLevel) "Макс" else "+1 ур.",
+                                            style = MaterialTheme.typography.labelMedium
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Карточка предмета в 2-колоночной сетке инвентаря (LazyVerticalGrid):
+ * - Визуальная иконка предмета
+ * - Чистое название БЕЗ дублирования типа (только `item.nameRu`, например «Знак допуска»)
+ * - Полупрозрачность (alpha = 0.5f) для закрытых предметов и показ условия получения по клику
+ * - Кнопка «Надеть» / «Снять» или иконка замка
+ */
+@Composable
+private fun InventoryGridItemCard(
+    item: InventoryItem,
+    owned: Boolean,
+    equipped: Boolean,
+    isSelf: Boolean,
+    showLockedCondition: Boolean,
+    onToggleRevealCondition: () -> Unit,
+    onEquip: () -> Unit
+) {
+    val itemAccent = Color(item.accentHexLong)
+    val itemIcon: ImageVector = when (item.category) {
+        InventoryItemCategory.BADGE -> Icons.Default.MilitaryTech
+        InventoryItemCategory.AVATAR_FRAME -> Icons.Default.Shield
+        InventoryItemCategory.TITLE -> Icons.Default.WorkspacePremium
+        InventoryItemCategory.THEME -> Icons.Default.Badge
+    }
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = if (owned) {
+            MaterialTheme.colorScheme.surface
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+        },
+        border = BorderStroke(
+            width = if (equipped) 2.dp else 1.dp,
+            color = if (equipped) itemAccent else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .alpha(if (owned) 1f else 0.5f)
+            .clip(RoundedCornerShape(16.dp))
+            .clickable {
+                if (owned && isSelf) {
+                    onEquip()
+                } else {
+                    onToggleRevealCondition()
+                }
+            }
+            .testTag("rpg_inventory_card_${item.id}")
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(
+                            if (owned) itemAccent.copy(alpha = 0.16f)
+                            else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = itemIcon,
+                        contentDescription = item.nameRu,
+                        tint = if (owned) itemAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+
+                if (!owned) {
+                    Icon(
+                        imageVector = Icons.Default.Lock,
+                        contentDescription = "Заблокировано",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                } else if (equipped) {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = itemAccent.copy(alpha = 0.16f)
+                    ) {
+                        Text(
+                            text = "Надето",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = itemAccent,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+            }
+
+            // Название предмета без дублирования категории («Знак допуска» вместо «Знак допуска • Значок»)
+            Text(
+                text = item.nameRu,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            // Короткое условие получения (для открытых всегда видно, для закрытых — по клику)
+            Text(
+                text = if (owned || showLockedCondition) {
+                    item.descriptionRu
+                } else {
+                    "Нажмите, чтобы узнать условие"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.heightIn(min = 32.dp)
+            )
+
+            if (owned && isSelf) {
+                OutlinedButton(
+                    onClick = onEquip,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 40.dp)
+                        .testTag("rpg_equip_${item.id}")
+                ) {
+                    Text(
+                        text = if (equipped) "Снять" else "Надеть",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold
                     )
                 }
             }
@@ -1400,11 +2763,11 @@ private fun QuestRowCard(
 ) {
     val fraction = (currentCount.toFloat() / quest.targetCount.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
     Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = if (done) Color(0xFF15803D).copy(alpha = 0.08f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f),
+        shape = RoundedCornerShape(12.dp),
+        color = if (done) Color(0xFF16A34A).copy(alpha = 0.08f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -1417,11 +2780,16 @@ private fun QuestRowCard(
                     modifier = Modifier.weight(1f)
                 )
                 if (done) {
-                    Icon(Icons.Default.CheckCircle, contentDescription = "Выполнено", tint = Color(0xFF15803D), modifier = Modifier.size(18.dp))
+                    Icon(
+                        imageVector = Icons.Default.CheckCircle,
+                        contentDescription = "Выполнено",
+                        tint = Color(0xFF16A34A),
+                        modifier = Modifier.size(18.dp)
+                    )
                 } else {
                     Text(
                         text = "+${quest.xpReward} XP",
-                        style = MaterialTheme.typography.labelMedium,
+                        style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary
                     )
@@ -1429,7 +2797,7 @@ private fun QuestRowCard(
             }
             Text(
                 text = quest.descriptionRu,
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Row(
@@ -1443,13 +2811,13 @@ private fun QuestRowCard(
                         .weight(1f)
                         .height(6.dp)
                         .clip(RoundedCornerShape(3.dp)),
-                    color = if (done) Color(0xFF15803D) else MaterialTheme.colorScheme.primary,
+                    color = if (done) Color(0xFF16A34A) else MaterialTheme.colorScheme.primary,
                     trackColor = MaterialTheme.colorScheme.surface
                 )
-                Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(10.dp))
                 Text(
                     text = "$currentCount/${quest.targetCount}",
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.bodySmall,
                     fontWeight = FontWeight.Bold
                 )
             }
@@ -1464,14 +2832,16 @@ private fun AchievementRowCard(
 ) {
     val rarityColor = Color(achievement.rarity.hexColor)
     Surface(
-        shape = RoundedCornerShape(10.dp),
+        shape = RoundedCornerShape(12.dp),
         color = if (unlocked) rarityColor.copy(alpha = 0.09f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-        border = BorderStroke(1.dp, if (unlocked) rarityColor.copy(alpha = 0.6f) else MaterialTheme.colorScheme.outlineVariant),
-        modifier = Modifier.fillMaxWidth()
+        border = BorderStroke(1.dp, if (unlocked) rarityColor.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .alpha(if (unlocked) 1f else 0.65f)
     ) {
         Row(
-            modifier = Modifier.padding(10.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.padding(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
@@ -1502,188 +2872,16 @@ private fun AchievementRowCard(
                 }
                 Text(
                     text = achievement.descriptionRu,
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
             Text(
                 text = "+${achievement.xpReward} XP",
-                style = MaterialTheme.typography.labelMedium,
+                style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.Bold,
                 color = if (unlocked) rarityColor else MaterialTheme.colorScheme.onSurfaceVariant
             )
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun RpgLeaderboardAndLogTab(
-    viewer: CorporateEmployee,
-    targetEmployee: CorporateEmployee,
-    availableEmployees: List<CorporateEmployee>,
-    profile: EmployeeRpgProfile,
-    rpgState: RpgWorkspaceState,
-    isSelf: Boolean,
-    onSetPrivacy: (LeaderboardPrivacy) -> Unit
-) {
-    val leaderboard = remember(rpgState, viewer, availableEmployees) {
-        RpgProgressionEngine.buildLeaderboard(rpgState, viewer, availableEmployees)
-    }
-    val empTransactions = remember(rpgState.transactions, targetEmployee.id, targetEmployee.email) {
-        val canonicalId = com.example.data.model.SiteMemberDocument.canonicalMemberId(targetEmployee.id, targetEmployee.email)
-        val normId = targetEmployee.id.trim().replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
-        val validIds = setOf(targetEmployee.id, canonicalId, normId)
-        rpgState.transactions.filter { it.employeeId in validIds }.take(25)
-    }
-
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        // Season + Privacy
-        Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Icon(Icons.Default.Star, contentDescription = null, tint = Color(0xFFD97706))
-                    Text(rpgState.currentSeason.titleRu, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                }
-                if (isSelf) {
-                    Text(
-                        text = "Приватность в сезонном рейтинге:",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        LeaderboardPrivacy.entries.forEach { priv ->
-                            FilterChip(
-                                selected = profile.leaderboardPrivacy == priv,
-                                onClick = { onSetPrivacy(priv) },
-                                label = { Text(priv.titleRu, style = MaterialTheme.typography.labelSmall) },
-                                modifier = Modifier.testTag("rpg_privacy_${priv.code}")
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // Leaderboard Table
-        Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Icon(Icons.Default.Leaderboard, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    Text(
-                        text = "Рейтинг персонала (${leaderboard.size})",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-                if (leaderboard.isEmpty()) {
-                    Text(
-                        text = "Доступные участники скрыли отображение в рейтинге.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                } else {
-                    leaderboard.take(20).forEachIndexed { idx, entry ->
-                        val medalColor = when (idx) {
-                            0 -> Color(0xFFD97706)
-                            1 -> Color(0xFF64748B)
-                            2 -> Color(0xFFB45309)
-                            else -> MaterialTheme.colorScheme.onSurfaceVariant
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (entry.employeeId == targetEmployee.id) {
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
-                            } else {
-                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Text(
-                                        text = "#${idx + 1}",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = medalColor
-                                    )
-                                    Column {
-                                        Text(
-                                            text = entry.employeeName,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = "${entry.rankTitle} • Ур.${entry.level} • Реп.${entry.reputation} • Серия ${entry.streakDays}д",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-                                Text(
-                                    text = "${entry.seasonXp} XP",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // XP Ledger
-        Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Icon(Icons.Default.History, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                    Text(
-                        text = "Журнал транзакций XP (${empTransactions.size})",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-                if (empTransactions.isEmpty()) {
-                    Text(
-                        text = "Пока нет начислений XP. Завершите или подтвердите задачу, чтобы получить опыт.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                } else {
-                    empTransactions.forEach { tx ->
-                        XpTransactionRow(tx = tx)
-                    }
-                }
-            }
         }
     }
 }
@@ -1695,18 +2893,18 @@ private fun XpTransactionRow(tx: XpTransaction) {
     }
     val xpColor = when {
         tx.isRolledBack -> MaterialTheme.colorScheme.onSurfaceVariant
-        tx.xpDelta > 0 -> Color(0xFF15803D)
-        tx.xpDelta < 0 -> Color(0xFFB91C1C)
+        tx.xpDelta > 0 -> Color(0xFF16A34A)
+        tx.xpDelta < 0 -> Color(0xFFDC2626)
         else -> MaterialTheme.colorScheme.onSurface
     }
     val xpSign = if (tx.xpDelta > 0) "+${tx.xpDelta}" else "${tx.xpDelta}"
 
     Surface(
-        shape = RoundedCornerShape(10.dp),
+        shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -1714,13 +2912,13 @@ private fun XpTransactionRow(tx: XpTransaction) {
             ) {
                 Text(
                     text = tx.type.titleRu + if (tx.isRolledBack) " [ОТКАЧЕНО]" else "",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f)
                 )
                 Text(
                     text = "$xpSign XP",
-                    style = MaterialTheme.typography.labelLarge,
+                    style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.ExtraBold,
                     color = xpColor
                 )
@@ -1729,7 +2927,7 @@ private fun XpTransactionRow(tx: XpTransaction) {
                 Text(
                     text = tx.reason,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurface
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
             val metaParts = listOfNotNull(
@@ -1771,12 +2969,12 @@ fun AdminGamificationSection(
     var overduePenaltyPct by remember(cfg) { mutableStateOf((cfg.overduePenaltyRate * 100).roundToInt().toString()) }
 
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1794,8 +2992,8 @@ fun AdminGamificationSection(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "Веса приоритетов (incl. Аварийный), штрафы и ручная коррекция",
-                            style = MaterialTheme.typography.labelSmall,
+                            text = "Веса приоритетов (вкл. Аварийный), штрафы и ручная коррекция",
+                            style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }

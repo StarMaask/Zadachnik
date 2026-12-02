@@ -4197,6 +4197,26 @@ class EzhednevnikViewModel(
         _bannerMessage.value = "Приватность рейтинга: ${privacy.titleRu}"
     }
 
+    fun updateMyAvatar(avatarPresetId: String, customAvatarUri: String) {
+        val actor = activeEmployee.value
+        val updatedState = RpgProgressionEngine.setEmployeeAvatar(
+            state = _rpgState.value,
+            employeeId = actor.id,
+            avatarPresetId = avatarPresetId,
+            customAvatarUri = customAvatarUri,
+            email = actor.email.ifBlank { currentUserEmail }
+        )
+        persistRpgState(updatedState)
+        val label = when {
+            customAvatarUri.isNotBlank() -> "Личное фото"
+            avatarPresetId.isNotBlank() -> {
+                RpgProgressionEngine.resolveAvatarPreset(avatarPresetId)?.titleRu ?: "Новый образ"
+            }
+            else -> "Стандартный образ"
+        }
+        _bannerMessage.value = "Аватар профиля обновлён: $label"
+    }
+
     fun adjustEmployeeRpgManually(
         targetEmployee: CorporateEmployee,
         xpDelta: Int,

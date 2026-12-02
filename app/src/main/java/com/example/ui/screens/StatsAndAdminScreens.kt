@@ -1691,11 +1691,22 @@ fun AdminAndAuditScreen(
     rpgState: RpgWorkspaceState = RpgWorkspaceState(),
     availableEmployees: List<CorporateEmployee> = listOf(activeEmployee),
     onUpdateGamificationConfig: (GamificationConfig) -> Unit = {},
-    onAdjustEmployeeRpg: (CorporateEmployee, Int, Int, String) -> Unit = { _, _, _, _ -> }
+    onAdjustEmployeeRpg: (CorporateEmployee, Int, Int, String) -> Unit = { _, _, _, _ -> },
+    onUpdateAvatar: (String, String) -> Unit = { _, _ -> }
 ) {
     val canManageUsers = activeEmployee.role.isAdminOrHead
     // Для Рабочего и ИТР вкладка работает исключительно как личный профиль без административных функций
     val isPersonalProfileOnly = !canManageUsers
+    var showAvatarPicker by remember { mutableStateOf(false) }
+    val selfRpgProfile = remember(rpgState, activeEmployee) {
+        rpgState.profileForEmployee(activeEmployee)
+    }
+    val selfRpgLevel = remember(selfRpgProfile.totalXp, rpgState.config) {
+        com.example.domain.rpg.RpgProgressionEngine.resolveUserLevel(selfRpgProfile.totalXp, rpgState.config)
+    }
+    val selfAvatarPreset = remember(activeEmployee.id, selfRpgProfile.avatarPresetId) {
+        com.example.domain.rpg.RpgProgressionEngine.resolveAvatarPresetForEmployee(activeEmployee, selfRpgProfile)
+    }
 
     LaunchedEffect(canManageUsers) {
         if (canManageUsers) {
@@ -1770,6 +1781,15 @@ fun AdminAndAuditScreen(
     var preRegSubdivisionExpanded by remember { mutableStateOf(false) }
     var showPreRegSiteDialog by remember { mutableStateOf(false) }
 
+    if (showAvatarPicker) {
+        WorkAvatarPickerDialog(
+            employee = activeEmployee,
+            profile = selfRpgProfile,
+            onSelectAvatar = onUpdateAvatar,
+            onDismiss = { showAvatarPicker = false }
+        )
+    }
+
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -1829,17 +1849,17 @@ fun AdminAndAuditScreen(
             }
         }
 
-        // Карточка своего профиля (доступна каждому пользователю для редактирования данных по себе)
+        // Карточка своего профиля (доступна каждому пользователю для редактирования данных и выбора аватара)
         item {
             Surface(
                 color = MaterialTheme.colorScheme.surface,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1848,50 +1868,74 @@ fun AdminAndAuditScreen(
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                             modifier = Modifier.weight(1f)
                         ) {
-                            Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.primaryContainer,
-                                modifier = Modifier.size(40.dp)
+                            EmployeeAvatarWithLevelBadge(
+                                employee = activeEmployee,
+                                profile = selfRpgProfile,
+                                level = selfRpgLevel.level,
+                                avatarSize = 58.dp,
+                                emojiFontSize = 26.sp,
+                                showLevelBadge = true,
+                                onClick = { showAvatarPicker = true },
+                                modifier = Modifier.testTag("profile_avatar_badge")
+                            )
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Default.Person,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        modifier = Modifier.size(22.dp)
-                                    )
-                                }
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = when (activeEmployee.role) {
-                                        CorporateRole.WORKER -> "Личный профиль работника"
-                                        CorporateRole.ITR -> "Личный профиль ИТР (${activeEmployee.shortName})"
-                                        else -> activeEmployee.fullName
-                                    },
-                                    style = MaterialTheme.typography.titleSmall,
+                                    text = activeEmployee.fullName,
+                                    style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold
                                 )
                                 val profileMeta = buildString {
                                     append(activeEmployee.position.ifBlank { activeEmployee.role.titleRu })
-                                    if (activeEmployee.personnelNumber.isNotBlank()) {
-                                        append(" • Таб. № ${activeEmployee.personnelNumber}")
-                                    }
                                     if (activeEmployee.siteName.isNotBlank()) {
                                         append(" • ${activeEmployee.siteName}")
+                                    }
+                                    if (activeEmployee.personnelNumber.isNotBlank()) {
+                                        append(" • Таб. № ${activeEmployee.personnelNumber}")
                                     }
                                 }
                                 Text(
                                     text = profileMeta,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = if (selfRpgProfile.customAvatarUri.isNotBlank()) {
+                                        "Аватар: Личное фото • Нажмите для смены"
+                                    } else {
+                                        "Образ: «${selfAvatarPreset.titleRu}»"
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.Medium
                                 )
                             }
                         }
                     }
+
+                    // Кнопка выбора своего фото или одного из 24 смешных рабочих аватаров
+                    OutlinedButton(
+                        onClick = { showAvatarPicker = true },
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 44.dp)
+                            .testTag("profile_change_avatar_button")
+                    ) {
+                        Text(
+                            text = "Сменить аватар (своё фото или 24 образа участка)",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)

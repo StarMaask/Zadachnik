@@ -407,6 +407,16 @@ data class PrestigeState(
     val activatedAtMillis: Long? = null
 )
 
+data class WorkAvatarPreset(
+    val id: String,
+    val titleRu: String,
+    val subtitleRu: String,
+    val emojiSymbol: String,
+    val bgHex: Long,
+    val accentHex: Long,
+    val serviceTag: String
+)
+
 data class EmployeeRpgProfile(
     val employeeId: String,
     val totalXp: Int = 0,
@@ -422,7 +432,9 @@ data class EmployeeRpgProfile(
     val prestige: PrestigeState = PrestigeState(),
     val leaderboardPrivacy: LeaderboardPrivacy = LeaderboardPrivacy.SITE,
     val seasonSkillResetDoneForSeasonId: String = "",
-    val lastEvaluatedEpochDay: Long = 0L
+    val lastEvaluatedEpochDay: Long = 0L,
+    val avatarPresetId: String = "",
+    val customAvatarUri: String = ""
 )
 
 data class RpgWorkspaceState(
@@ -446,9 +458,21 @@ data class RpgWorkspaceState(
             .distinct()
             .mapNotNull { profiles[it] }
         if (candidates.isEmpty()) return EmployeeRpgProfile(employeeId = canonicalId.ifBlank { employee.id })
-        return candidates.maxByOrNull {
-            it.totalXp + it.skillPointsSpent * 100 + it.achievements.size * 50 + it.questProgress.size * 10
-        }!!.copy(employeeId = canonicalId.ifBlank { employee.id })
+        val best = candidates.maxByOrNull {
+            it.totalXp + it.skillPointsSpent * 100 + it.achievements.size * 50 + it.questProgress.size * 10 +
+                (if (it.customAvatarUri.isNotBlank() || it.avatarPresetId.isNotBlank()) 5 else 0)
+        }!!
+        val resolvedPreset = best.avatarPresetId.ifBlank {
+            candidates.firstOrNull { it.avatarPresetId.isNotBlank() }?.avatarPresetId.orEmpty()
+        }
+        val resolvedCustomUri = best.customAvatarUri.ifBlank {
+            candidates.firstOrNull { it.customAvatarUri.isNotBlank() }?.customAvatarUri.orEmpty()
+        }
+        return best.copy(
+            employeeId = canonicalId.ifBlank { employee.id },
+            avatarPresetId = resolvedPreset,
+            customAvatarUri = resolvedCustomUri
+        )
     }
 
     fun profileForId(rawId: String, email: String = ""): EmployeeRpgProfile {
@@ -459,9 +483,21 @@ data class RpgWorkspaceState(
             .distinct()
             .mapNotNull { profiles[it] }
         if (candidates.isEmpty()) return EmployeeRpgProfile(employeeId = canonicalId.ifBlank { rawId })
-        return candidates.maxByOrNull {
-            it.totalXp + it.skillPointsSpent * 100 + it.achievements.size * 50 + it.questProgress.size * 10
-        }!!.copy(employeeId = canonicalId.ifBlank { rawId })
+        val best = candidates.maxByOrNull {
+            it.totalXp + it.skillPointsSpent * 100 + it.achievements.size * 50 + it.questProgress.size * 10 +
+                (if (it.customAvatarUri.isNotBlank() || it.avatarPresetId.isNotBlank()) 5 else 0)
+        }!!
+        val resolvedPreset = best.avatarPresetId.ifBlank {
+            candidates.firstOrNull { it.avatarPresetId.isNotBlank() }?.avatarPresetId.orEmpty()
+        }
+        val resolvedCustomUri = best.customAvatarUri.ifBlank {
+            candidates.firstOrNull { it.customAvatarUri.isNotBlank() }?.customAvatarUri.orEmpty()
+        }
+        return best.copy(
+            employeeId = canonicalId.ifBlank { rawId },
+            avatarPresetId = resolvedPreset,
+            customAvatarUri = resolvedCustomUri
+        )
     }
 }
 

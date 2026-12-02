@@ -174,8 +174,8 @@ enum class MainNavDestination(
     APPROVALS("approvals", "Приёмка", Icons.AutoMirrored.Filled.FactCheck),
     ARCHIVE("archive", "Архив отчетов", Icons.Default.Inventory2),
     REPORTING("reporting", "Отчетная документация", Icons.Default.Description),
-    STATS("stats", "Сводка", Icons.Default.Analytics),
-    RPG("rpg", "РПГ и Рейтинг", Icons.Default.EmojiEvents),
+    STATS("stats", "Отчеты", Icons.Default.Analytics),
+    RPG("rpg", "Прогресс", Icons.Default.EmojiEvents),
     ADMIN("admin", "Персонал", Icons.Default.AdminPanelSettings)
 }
 
@@ -335,21 +335,27 @@ fun MainFeatureScreen(
         }
     }
 
+    // Объединяем «Сводка» и «Архив отчетов» в единую вкладку нижней навигации «Отчеты» с внутренними табами
     val visibleNavDestinations = remember(isWorkerRole) {
         if (isWorkerRole) {
             listOf(
                 MainNavDestination.TODAY,
-                MainNavDestination.ARCHIVE,
                 MainNavDestination.STATS,
                 MainNavDestination.RPG,
                 MainNavDestination.ADMIN
             )
         } else {
-            MainNavDestination.entries
+            listOf(
+                MainNavDestination.TODAY,
+                MainNavDestination.APPROVALS,
+                MainNavDestination.STATS,
+                MainNavDestination.RPG,
+                MainNavDestination.ADMIN
+            )
         }
     }
 
-    if (currentTab !in visibleNavDestinations) {
+    if (isWorkerRole && (currentTab == MainNavDestination.APPROVALS || currentTab == MainNavDestination.REPORTING)) {
         currentTab = MainNavDestination.TODAY
     }
 
@@ -543,7 +549,7 @@ fun MainFeatureScreen(
                                     )
                                 }
                                 DropdownMenuItem(
-                                    text = { Text("РПГ и Рейтинг") },
+                                    text = { Text("Прогресс (РПГ и Рейтинг)") },
                                     leadingIcon = { Icon(Icons.Default.EmojiEvents, contentDescription = null) },
                                     onClick = {
                                         showTopOverflowMenu = false
@@ -595,8 +601,14 @@ fun MainFeatureScreen(
                             } else {
                                 dest.icon
                             }
+                            val isSelectedDest = when (dest) {
+                                MainNavDestination.STATS -> currentTab == MainNavDestination.STATS ||
+                                    currentTab == MainNavDestination.ARCHIVE ||
+                                    currentTab == MainNavDestination.REPORTING
+                                else -> currentTab == dest
+                            }
                             NavigationBarItem(
-                                selected = currentTab == dest,
+                                selected = isSelectedDest,
                                 onClick = {
                                     if (dest == MainNavDestination.APPROVALS) {
                                         approvalsOpenArchiveByDefault = false
@@ -625,14 +637,11 @@ fun MainFeatureScreen(
                                     }
                                 },
                                 label = {
-                                    val isMultiWordTab = dest == MainNavDestination.REPORTING ||
-                                        dest == MainNavDestination.RPG ||
-                                        dest == MainNavDestination.ARCHIVE
                                     Text(
                                         text = tabTitle,
-                                        fontSize = if (isMultiWordTab) 9.sp else 10.sp,
-                                        lineHeight = 10.5.sp,
-                                        maxLines = if (isMultiWordTab) 2 else 1,
+                                        fontSize = 11.sp,
+                                        lineHeight = 12.sp,
+                                        maxLines = 1,
                                         textAlign = TextAlign.Center,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -873,86 +882,141 @@ fun MainFeatureScreen(
                                 onRejectTask = { task, reason -> viewModel.rejectReport(task, reason) }
                             )
                         }
-                        MainNavDestination.ARCHIVE -> {
-                            CompletedArchiveScreen(
-                                activeEmployee = activeEmployee,
-                                allTasks = roleVisibleTasks,
-                                currentEpochDay = currentEpochDay,
-                                onTaskClick = { selectedTaskId = it.id }
-                            )
-                        }
+                        MainNavDestination.STATS,
+                        MainNavDestination.ARCHIVE,
                         MainNavDestination.REPORTING -> {
-                            val tpls = (templatesState as? UiState.Success)?.data
-                                ?: CorporateSeedData.buildInitialReportTemplates(
-                                    userId = session.userId,
-                                    dateLabel = ReportDocumentGenerator.formatEpochDay(currentEpochDay),
-                                    orgName = organizationName,
-                                    siteName = siteName
-                                )
-                            val genReps = (generatedReportsState as? UiState.Success)?.data ?: emptyList()
-                            ReportingCenterScreen(
-                                activeEmployee = activeEmployee,
-                                templates = tpls,
-                                generatedReports = genReps,
-                                currentEpochDay = currentEpochDay,
-                                organizationName = organizationName,
-                                siteName = siteName,
-                                autoPlanEvening = autoPlanEvening,
-                                autoReportNight = autoReportNight,
-                                onToggleAutoPlan = viewModel::toggleAutoSchedulePlan,
-                                onToggleAutoReport = viewModel::toggleAutoScheduleReport,
-                                onOpenOrganizationSettings = { showOrgSettingsDialog = true },
-                                onGenerateReport = { tpl, layout, fmt, save, includePhotos, targetEpochDay, startEpochDay, endEpochDay, contentScope ->
-                                    viewModel.previewOrGenerateReport(
-                                        context = context,
-                                        template = tpl,
-                                        sheetLayout = layout,
-                                        exportFormat = fmt,
-                                        saveToHistory = save,
-                                        includePhotos = includePhotos,
-                                        targetEpochDay = targetEpochDay,
-                                        startEpochDay = startEpochDay,
-                                        endEpochDay = endEpochDay,
-                                        contentScope = contentScope
-                                    )
-                                },
-                                onSaveCustomTemplate = viewModel::saveCustomTemplate
-                            )
-                        }
-                        MainNavDestination.STATS -> {
-                            StatisticsDashboardScreen(
-                                activeEmployee = activeEmployee,
-                                stats = stats,
-                                allTasks = roleVisibleTasks,
-                                currentEpochDay = currentEpochDay,
-                                availableEmployees = availableEmployees,
-                                rpgState = rpgState,
-                                onUpgradeSkill = viewModel::upgradeRpgSkill,
-                                onResetSkillsForSeason = viewModel::resetRpgSkillsForSeason,
-                                onEquipInventoryItem = viewModel::equipRpgInventoryItem,
-                                onUseStreakRecovery = viewModel::useRpgStreakRecovery,
-                                onActivatePrestige = viewModel::activateRpgPrestige,
-                                onSetLeaderboardPrivacy = viewModel::setRpgLeaderboardPrivacy,
-                                onAdjustEmployeeRpg = viewModel::adjustEmployeeRpgManually,
-                                onTaskClick = { selectedTaskId = it.id },
-                                onExportStats = { fmt ->
-                                    val statTpl = ReportTemplateDocument(
-                                        id = "tpl_stats_export",
-                                        name = "Статистическая сводка",
-                                        reportType = ReportType.GROUP_SITE_SUMMARY.code,
-                                        sheetLayout = SheetLayout.SINGLE_SHEET.code,
-                                        exportFormat = fmt.code
-                                    )
-                                    viewModel.previewOrGenerateReport(
-                                        context = context,
-                                        template = statTpl,
-                                        sheetLayout = SheetLayout.SINGLE_SHEET,
-                                        exportFormat = fmt,
-                                        saveToHistory = true,
-                                        includePhotos = true
-                                    )
+                            val selectedReportsSubtab = when (currentTab) {
+                                MainNavDestination.ARCHIVE -> 1
+                                MainNavDestination.REPORTING -> if (isWorkerRole) 0 else 2
+                                else -> 0
+                            }
+                            val reportTabTitles = remember(isWorkerRole) {
+                                if (isWorkerRole) {
+                                    listOf("Сводка", "Архив отчетов")
+                                } else {
+                                    listOf("Сводка", "Архив отчетов", "Документация")
                                 }
-                            )
+                            }
+                            Column(modifier = Modifier.fillMaxSize()) {
+                                androidx.compose.material3.TabRow(
+                                    selectedTabIndex = selectedReportsSubtab.coerceIn(0, reportTabTitles.lastIndex),
+                                    containerColor = MaterialTheme.colorScheme.surface,
+                                    contentColor = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("reports_unified_tab_row")
+                                ) {
+                                    reportTabTitles.forEachIndexed { index, title ->
+                                        val isTabSelected = selectedReportsSubtab == index
+                                        androidx.compose.material3.Tab(
+                                            selected = isTabSelected,
+                                            onClick = {
+                                                currentTab = when (index) {
+                                                    1 -> MainNavDestination.ARCHIVE
+                                                    2 -> MainNavDestination.REPORTING
+                                                    else -> MainNavDestination.STATS
+                                                }
+                                            },
+                                            text = {
+                                                Text(
+                                                    text = title,
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    fontWeight = if (isTabSelected) FontWeight.Bold else FontWeight.Medium,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            },
+                                            modifier = Modifier.testTag("reports_subtab_$index")
+                                        )
+                                    }
+                                }
+
+                                Box(modifier = Modifier.weight(1f)) {
+                                    when (selectedReportsSubtab) {
+                                        1 -> {
+                                            CompletedArchiveScreen(
+                                                activeEmployee = activeEmployee,
+                                                allTasks = roleVisibleTasks,
+                                                currentEpochDay = currentEpochDay,
+                                                onTaskClick = { selectedTaskId = it.id }
+                                            )
+                                        }
+                                        2 -> {
+                                            val tpls = (templatesState as? UiState.Success)?.data
+                                                ?: CorporateSeedData.buildInitialReportTemplates(
+                                                    userId = session.userId,
+                                                    dateLabel = ReportDocumentGenerator.formatEpochDay(currentEpochDay),
+                                                    orgName = organizationName,
+                                                    siteName = siteName
+                                                )
+                                            val genReps = (generatedReportsState as? UiState.Success)?.data ?: emptyList()
+                                            ReportingCenterScreen(
+                                                activeEmployee = activeEmployee,
+                                                templates = tpls,
+                                                generatedReports = genReps,
+                                                currentEpochDay = currentEpochDay,
+                                                organizationName = organizationName,
+                                                siteName = siteName,
+                                                autoPlanEvening = autoPlanEvening,
+                                                autoReportNight = autoReportNight,
+                                                onToggleAutoPlan = viewModel::toggleAutoSchedulePlan,
+                                                onToggleAutoReport = viewModel::toggleAutoScheduleReport,
+                                                onOpenOrganizationSettings = { showOrgSettingsDialog = true },
+                                                onGenerateReport = { tpl, layout, fmt, save, includePhotos, targetEpochDay, startEpochDay, endEpochDay, contentScope ->
+                                                    viewModel.previewOrGenerateReport(
+                                                        context = context,
+                                                        template = tpl,
+                                                        sheetLayout = layout,
+                                                        exportFormat = fmt,
+                                                        saveToHistory = save,
+                                                        includePhotos = includePhotos,
+                                                        targetEpochDay = targetEpochDay,
+                                                        startEpochDay = startEpochDay,
+                                                        endEpochDay = endEpochDay,
+                                                        contentScope = contentScope
+                                                    )
+                                                },
+                                                onSaveCustomTemplate = viewModel::saveCustomTemplate
+                                            )
+                                        }
+                                        else -> {
+                                            StatisticsDashboardScreen(
+                                                activeEmployee = activeEmployee,
+                                                stats = stats,
+                                                allTasks = roleVisibleTasks,
+                                                currentEpochDay = currentEpochDay,
+                                                availableEmployees = availableEmployees,
+                                                rpgState = rpgState,
+                                                onUpgradeSkill = viewModel::upgradeRpgSkill,
+                                                onResetSkillsForSeason = viewModel::resetRpgSkillsForSeason,
+                                                onEquipInventoryItem = viewModel::equipRpgInventoryItem,
+                                                onUseStreakRecovery = viewModel::useRpgStreakRecovery,
+                                                onActivatePrestige = viewModel::activateRpgPrestige,
+                                                onSetLeaderboardPrivacy = viewModel::setRpgLeaderboardPrivacy,
+                                                onAdjustEmployeeRpg = viewModel::adjustEmployeeRpgManually,
+                                                onTaskClick = { selectedTaskId = it.id },
+                                                onExportStats = { fmt ->
+                                                    val statTpl = ReportTemplateDocument(
+                                                        id = "tpl_stats_export",
+                                                        name = "Статистическая сводка",
+                                                        reportType = ReportType.GROUP_SITE_SUMMARY.code,
+                                                        sheetLayout = SheetLayout.SINGLE_SHEET.code,
+                                                        exportFormat = fmt.code
+                                                    )
+                                                    viewModel.previewOrGenerateReport(
+                                                        context = context,
+                                                        template = statTpl,
+                                                        sheetLayout = SheetLayout.SINGLE_SHEET,
+                                                        exportFormat = fmt,
+                                                        saveToHistory = true,
+                                                        includePhotos = true
+                                                    )
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                         MainNavDestination.RPG -> {
                             RpgProgressionScreen(
@@ -966,7 +1030,8 @@ fun MainFeatureScreen(
                                 onUseStreakRecovery = viewModel::useRpgStreakRecovery,
                                 onActivatePrestige = viewModel::activateRpgPrestige,
                                 onSetLeaderboardPrivacy = viewModel::setRpgLeaderboardPrivacy,
-                                onAdjustEmployeeRpg = viewModel::adjustEmployeeRpgManually
+                                onAdjustEmployeeRpg = viewModel::adjustEmployeeRpgManually,
+                                onUpdateAvatar = viewModel::updateMyAvatar
                             )
                         }
                         MainNavDestination.ADMIN -> {
@@ -993,7 +1058,8 @@ fun MainFeatureScreen(
                                 rpgState = rpgState,
                                 availableEmployees = availableEmployees,
                                 onUpdateGamificationConfig = viewModel::updateGamificationConfig,
-                                onAdjustEmployeeRpg = viewModel::adjustEmployeeRpgManually
+                                onAdjustEmployeeRpg = viewModel::adjustEmployeeRpgManually,
+                                onUpdateAvatar = viewModel::updateMyAvatar
                             )
                         }
                     }

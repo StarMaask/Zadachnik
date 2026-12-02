@@ -2311,10 +2311,11 @@ class ExampleUnitTest {
 
     @Test
     fun `rpg tab is a dedicated destination and reaching level 3 unlocks brief site personnel statistics for workers and itr`() {
-        // 1. Dedicated RPG & Rating tab exists in MainNavDestination
+        // 1. Dedicated Progress (RPG & Rating) tab and unified Reports tab exist in MainNavDestination
         val rpgTab = com.example.ui.screens.MainNavDestination.RPG
         assertEquals("rpg", rpgTab.route)
-        assertEquals("РПГ и Рейтинг", rpgTab.titleRu)
+        assertEquals("Прогресс", rpgTab.titleRu)
+        assertEquals("Отчеты", com.example.ui.screens.MainNavDestination.STATS.titleRu)
 
         val workerSameSite = CorporateEmployee(
             id = "emp_w_uesaitm",
@@ -2409,6 +2410,28 @@ class ExampleUnitTest {
         assertEquals(1269, plitkinLevel.nextLevelXp)
         assertEquals("Старший ИТР", plitkinStatus.titleRu)
         assertEquals("Расширенная координация участка", plitkinStatus.perkRu)
+
+        // 4. Verify 24 funny work-specific preset avatars and custom photo persistence
+        assertEquals(24, RpgProgressionEngine.workAvatarCatalog.size)
+        val afterPreset = RpgProgressionEngine.setEmployeeAvatar(
+            state = level3PlusState,
+            employeeId = itrSameSite.id,
+            avatarPresetId = "av_metran_tamer",
+            customAvatarUri = "/data/user/0/com.example/files/avatars/avatar_plitkin.jpg",
+            email = itrSameSite.email
+        )
+        val updatedProfile = afterPreset.profileForEmployee(itrSameSite)
+        assertEquals("av_metran_tamer", updatedProfile.avatarPresetId)
+        assertEquals("/data/user/0/com.example/files/avatars/avatar_plitkin.jpg", updatedProfile.customAvatarUri)
+        assertEquals(
+            "Укротитель Метрана 4–20 мА",
+            RpgProgressionEngine.resolveAvatarPresetForEmployee(itrSameSite, updatedProfile).titleRu
+        )
+
+        val mergedState = com.example.data.local.LocalWorkspaceStore.mergeRpgWorkspaceStates(afterPreset, level3PlusState)
+        val restoredProfile = mergedState.profileForEmployee(itrSameSite)
+        assertEquals("av_metran_tamer", restoredProfile.avatarPresetId)
+        assertEquals("/data/user/0/com.example/files/avatars/avatar_plitkin.jpg", restoredProfile.customAvatarUri)
     }
 }
 

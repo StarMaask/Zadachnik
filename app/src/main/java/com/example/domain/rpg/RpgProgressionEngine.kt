@@ -1560,6 +1560,263 @@ object RpgProgressionEngine {
         return Result.success(working)
     }
 
+    val workAvatarCatalog: List<WorkAvatarPreset> = listOf(
+        WorkAvatarPreset(
+            id = "av_blue_tape",
+            titleRu = "Повелитель синей изоленты",
+            subtitleRu = "Держит 40 атмосфер и шкаф ШУ на одном витке",
+            emojiSymbol = "🌀",
+            bgHex = 0xFF1E3A8A,
+            accentHex = 0xFF3B82F6,
+            serviceTag = "УЭСАиТМ"
+        ),
+        WorkAvatarPreset(
+            id = "av_plc_shaman",
+            titleRu = "Шаман ПЛК и бубна",
+            subtitleRu = "Перезагружает контроллер взглядом без остановки МН",
+            emojiSymbol = "🥁",
+            bgHex = 0xFF3B0764,
+            accentHex = 0xFFA855F7,
+            serviceTag = "АСУТП"
+        ),
+        WorkAvatarPreset(
+            id = "av_metran_tamer",
+            titleRu = "Укротитель Метрана 4–20 мА",
+            subtitleRu = "Слышит токовую петлю на расстоянии трёх задвижек",
+            emojiSymbol = "📟",
+            bgHex = 0xFF064E3B,
+            accentHex = 0xFF10B981,
+            serviceTag = "КИПиА"
+        ),
+        WorkAvatarPreset(
+            id = "av_wago_guru",
+            titleRu = "Гуру клеммников WAGO",
+            subtitleRu = "Расключает клеммную коробку в темноте одной левой",
+            emojiSymbol = "⚡",
+            bgHex = 0xFF7C2D12,
+            accentHex = 0xFFF97316,
+            serviceTag = "УЭСАиТМ"
+        ),
+        WorkAvatarPreset(
+            id = "av_grinder_master",
+            titleRu = "Магистр болгарки 150 мм",
+            subtitleRu = "Искры летят строго по ГОСТу и огневому наряду",
+            emojiSymbol = "⚙️",
+            bgHex = 0xFF7F1D1D,
+            accentHex = 0xFFEF4444,
+            serviceTag = "ОГМ"
+        ),
+        WorkAvatarPreset(
+            id = "av_compression_hunter",
+            titleRu = "Охотник за ведром компрессии",
+            subtitleRu = "Принёс два полных ведра и клиренс в придачу",
+            emojiSymbol = "🪣",
+            bgHex = 0xFF14532D,
+            accentHex = 0xFF22C55E,
+            serviceTag = "ОГМ"
+        ),
+        WorkAvatarPreset(
+            id = "av_cable_ninja",
+            titleRu = "Кабельный ниндзя КВВГ",
+            subtitleRu = "Протянул 500 метров брони по эстакаде до обеда",
+            emojiSymbol = "🥷",
+            bgHex = 0xFF0F172A,
+            accentHex = 0xFF38BDF8,
+            serviceTag = "УЭСАиТМ"
+        ),
+        WorkAvatarPreset(
+            id = "av_valve_whisperer",
+            titleRu = "Заклинатель задвижек МНА",
+            subtitleRu = "Задвижка открывается на 100% от одного доброго слова",
+            emojiSymbol = "🔧",
+            bgHex = 0xFF1E293B,
+            accentHex = 0xFF60A5FA,
+            serviceTag = "ОГМ"
+        ),
+        WorkAvatarPreset(
+            id = "av_spark_inspector",
+            titleRu = "Инспектор искры в землю",
+            subtitleRu = "Заземлил даже кофейный аппарат в операторной",
+            emojiSymbol = "🌩️",
+            bgHex = 0xFF713F12,
+            accentHex = 0xFFEAB308,
+            serviceTag = "ОГЭ"
+        ),
+        WorkAvatarPreset(
+            id = "av_journal_lord",
+            titleRu = "Властелин журнала распоряжений",
+            subtitleRu = "Подписи ровные, чернила вечные, замечаний ноль",
+            emojiSymbol = "📋",
+            bgHex = 0xFF1E3A8A,
+            accentHex = 0xFF818CF8,
+            serviceTag = "ИТР"
+        ),
+        WorkAvatarPreset(
+            id = "av_multimeter_knight",
+            titleRu = "Рыцарь мультиметра и паяльника",
+            subtitleRu = "Вычисляет плавающую наводку с первого замера",
+            emojiSymbol = "🔌",
+            bgHex = 0xFF134E4A,
+            accentHex = 0xFF2DD4BF,
+            serviceTag = "КИПиА"
+        ),
+        WorkAvatarPreset(
+            id = "av_zip_guardian",
+            titleRu = "Хранитель священного ЗИПа",
+            subtitleRu = "Найдёт резервный датчик, снятый с производства в 1998-м",
+            emojiSymbol = "🧰",
+            bgHex = 0xFF4C1D95,
+            accentHex = 0xFFC084FC,
+            serviceTag = "ЗИП"
+        ),
+        WorkAvatarPreset(
+            id = "av_scheme_archmage",
+            titleRu = "Архимаг однолинейных схем",
+            subtitleRu = "Читает релейную защиту без очков и переводчика",
+            emojiSymbol = "📐",
+            bgHex = 0xFF164E63,
+            accentHex = 0xFF22D3EE,
+            serviceTag = "ОГЭ"
+        ),
+        WorkAvatarPreset(
+            id = "av_flange_bogatyr",
+            titleRu = "Богатырь фланцев М36",
+            subtitleRu = "Динамометрический ключ просит у него пощады",
+            emojiSymbol = "🔩",
+            bgHex = 0xFF334155,
+            accentHex = 0xFF94A3B8,
+            serviceTag = "ОГМ"
+        ),
+        WorkAvatarPreset(
+            id = "av_photo_sniper",
+            titleRu = "Снайпер фотофиксации",
+            subtitleRu = "Ракурс «До и После» такой, что приёмка жмёт 100% за секунду",
+            emojiSymbol = "📸",
+            bgHex = 0xFF831843,
+            accentHex = 0xFFF472B6,
+            serviceTag = "Контроль"
+        ),
+        WorkAvatarPreset(
+            id = "av_helmet_professor",
+            titleRu = "Профессор каски и ремешка",
+            subtitleRu = "Подбородочный ремешок застёгнут даже во сне",
+            emojiSymbol = "👷",
+            bgHex = 0xFF78350F,
+            accentHex = 0xFFF59E0B,
+            serviceTag = "ТБ"
+        ),
+        WorkAvatarPreset(
+            id = "av_cathode_baron",
+            titleRu = "Барон катодной защиты",
+            subtitleRu = "Потенциал трубы под контролем, коррозия в панике",
+            emojiSymbol = "🛡️",
+            bgHex = 0xFF065F46,
+            accentHex = 0xFF34D399,
+            serviceTag = "ОЭН"
+        ),
+        WorkAvatarPreset(
+            id = "av_night_briefing_legend",
+            titleRu = "Легенда утренней планёрки",
+            subtitleRu = "Сдал смену за 30 секунд без единого вопроса",
+            emojiSymbol = "☕",
+            bgHex = 0xFF3F2E21,
+            accentHex = 0xFFD97706,
+            serviceTag = "Смена"
+        ),
+        WorkAvatarPreset(
+            id = "av_cyber_fitter",
+            titleRu = "Кибер-слесарь 6 разряда",
+            subtitleRu = "Кувалда с лазерным прицелом и HART-модемом",
+            emojiSymbol = "🤖",
+            bgHex = 0xFF1E1B4B,
+            accentHex = 0xFF6366F1,
+            serviceTag = "КИПиА"
+        ),
+        WorkAvatarPreset(
+            id = "av_estacada_hawk",
+            titleRu = "Ястреб кабельных эстакад",
+            subtitleRu = "Видит незатянутый сальник с высоты птичьего полёта",
+            emojiSymbol = "🦅",
+            bgHex = 0xFF0C4A6E,
+            accentHex = 0xFF38BDF8,
+            serviceTag = "УЭСАиТМ"
+        ),
+        WorkAvatarPreset(
+            id = "av_manometer_oracle",
+            titleRu = "Оракул контактного манометра",
+            subtitleRu = "Предсказывает давление в коллекторе точнее SCADA",
+            emojiSymbol = "🧭",
+            bgHex = 0xFF115E59,
+            accentHex = 0xFF14B8A6,
+            serviceTag = "КИПиА"
+        ),
+        WorkAvatarPreset(
+            id = "av_deadline_therapist",
+            titleRu = "Дедлайн-терапевт участка",
+            subtitleRu = "Закрывает срочный наряд за 5 минут до конца смены",
+            emojiSymbol = "⏱️",
+            bgHex = 0xFF581C87,
+            accentHex = 0xFFD8B4FE,
+            serviceTag = "Смена"
+        ),
+        WorkAvatarPreset(
+            id = "av_megger_lord",
+            titleRu = "Повелитель мегаомметра 2500 В",
+            subtitleRu = "Сопротивление изоляции стремится к бесконечности",
+            emojiSymbol = "🔋",
+            bgHex = 0xFF14532D,
+            accentHex = 0xFF4ADE80,
+            serviceTag = "ОГЭ"
+        ),
+        WorkAvatarPreset(
+            id = "av_arctic_shift_wolf",
+            titleRu = "Полярный волк зимнего обхода",
+            subtitleRu = "В -35°C отогревает импульсную трубку одним взглядом",
+            emojiSymbol = "🐺",
+            bgHex = 0xFF1E293B,
+            accentHex = 0xFF7DD3FC,
+            serviceTag = "Обход"
+        )
+    )
+
+    fun resolveAvatarPreset(presetId: String): WorkAvatarPreset? {
+        if (presetId.isBlank()) return null
+        return workAvatarCatalog.firstOrNull { it.id == presetId }
+    }
+
+    fun resolveAvatarPresetForEmployee(
+        employee: CorporateEmployee,
+        profile: EmployeeRpgProfile
+    ): WorkAvatarPreset {
+        resolveAvatarPreset(profile.avatarPresetId)?.let { return it }
+        val hash = (employee.id.ifBlank { employee.fullName }.hashCode() and 0x7FFFFFFF)
+        return workAvatarCatalog[hash % workAvatarCatalog.size]
+    }
+
+    fun setEmployeeAvatar(
+        state: RpgWorkspaceState,
+        employeeId: String,
+        avatarPresetId: String,
+        customAvatarUri: String,
+        email: String = ""
+    ): RpgWorkspaceState {
+        val canonicalId = com.example.data.model.SiteMemberDocument.canonicalMemberId(employeeId, email)
+        val normId = employeeId.trim().replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
+        val keys = listOf(canonicalId, employeeId, normId).filter { it.isNotBlank() }.distinct()
+        var working = state
+        keys.forEach { key ->
+            working = ensureProfile(working, key)
+            val prof = working.profiles.getValue(key)
+            working = working.copy(
+                profiles = working.profiles + (key to prof.copy(
+                    avatarPresetId = avatarPresetId.trim(),
+                    customAvatarUri = customAvatarUri.trim()
+                ))
+            )
+        }
+        return working
+    }
+
     fun setLeaderboardPrivacy(
         state: RpgWorkspaceState,
         employeeId: String,

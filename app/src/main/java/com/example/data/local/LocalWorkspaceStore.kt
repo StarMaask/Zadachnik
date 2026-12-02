@@ -502,6 +502,8 @@ object LocalWorkspaceStore {
                     put("leaderboardPrivacy", p.leaderboardPrivacy.code)
                     put("seasonSkillResetDoneForSeasonId", p.seasonSkillResetDoneForSeasonId)
                     put("lastEvaluatedEpochDay", p.lastEvaluatedEpochDay)
+                    put("avatarPresetId", p.avatarPresetId)
+                    put("customAvatarUri", p.customAvatarUri)
                     put("skills", JSONArray().apply {
                         p.skills.forEach { sk ->
                             put(JSONObject().apply {
@@ -759,7 +761,9 @@ object LocalWorkspaceStore {
                             po.optString("leaderboardPrivacy", "SITE")
                         ),
                         seasonSkillResetDoneForSeasonId = po.optString("seasonSkillResetDoneForSeasonId", ""),
-                        lastEvaluatedEpochDay = po.optLong("lastEvaluatedEpochDay", 0L)
+                        lastEvaluatedEpochDay = po.optLong("lastEvaluatedEpochDay", 0L),
+                        avatarPresetId = po.optString("avatarPresetId", ""),
+                        customAvatarUri = po.optString("customAvatarUri", "")
                     )
                 }
             }
@@ -874,7 +878,9 @@ object LocalWorkspaceStore {
             questProgress = mergedQuestsMap.values.toList(),
             inventory = mergedInventory,
             reputation = primary.reputation.copy(history = mergedRepHistory),
-            streak = mergedStreak
+            streak = mergedStreak,
+            avatarPresetId = primary.avatarPresetId.ifBlank { secondary.avatarPresetId },
+            customAvatarUri = primary.customAvatarUri.ifBlank { secondary.customAvatarUri }
         )
     }
 

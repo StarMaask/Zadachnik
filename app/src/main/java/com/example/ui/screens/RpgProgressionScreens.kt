@@ -117,11 +117,14 @@ import com.example.data.model.CorporateRole
 import com.example.data.model.TaskPriority
 import com.example.data.seed.CorporateSeedData
 import com.example.domain.rpg.Achievement
+import com.example.domain.rpg.AchievementRarity
+import com.example.domain.rpg.AvatarVisualStyle
 import com.example.domain.rpg.EmployeeRpgProfile
 import com.example.domain.rpg.GamificationConfig
 import com.example.domain.rpg.InventoryItem
 import com.example.domain.rpg.InventoryItemCategory
 import com.example.domain.rpg.LeaderboardPrivacy
+import com.example.domain.rpg.PriorityXpRule
 import com.example.domain.rpg.Quest
 import com.example.domain.rpg.QuestCadence
 import com.example.domain.rpg.RpgProgressionEngine
@@ -185,8 +188,9 @@ fun saveCustomAvatarPhotoToInternalStorage(
 }
 
 /**
- * Современный живой иллюстративный портрет-аватар сотрудника с учётом статуса (роли и ранга/уровня)
- * и выбранного производственного образа из 24 пресетов участка.
+ * Уникальный живой фэнтези/аниме портрет-аватар сотрудника:
+ * каждый из 24 образов имеет собственный архетип персонажа (причёска, рога/корона/шлем/уши волка/шляпа мага/меха-антенны,
+ * аниме-глаза с бликами, плащ/доспехи и стихийная аура), а статус сотрудника добавляет ранговые звёзды на воротнике.
  */
 @Composable
 fun ModernWorkAvatarPortrait(
@@ -200,44 +204,26 @@ fun ModernWorkAvatarPortrait(
     }
     val accentColor = remember(preset.accentHex) { Color(preset.accentHex) }
     val bgColor = remember(preset.bgHex) { Color(preset.bgHex) }
+    val style = preset.visualStyle
 
-    // Статусный цвет погон, каски и ауры в зависимости от роли и ранга (1..4)
+    // Ранговый цвет статусных звёзд
     val statusTrimColor = remember(role, status.rankIndex) {
         when {
-            role.isAdminOrHead -> Color(0xFFFFD54F) // Золотой командирский кант
-            role == CorporateRole.ITR -> Color(0xFF38BDF8) // Кибер-голубой инженерный кант
-            status.rankIndex >= 3 -> Color(0xFFF59E0B) // Янтарный кант Мастера/Бригадира
-            else -> Color(0xFF34D399) // Изумрудный кант специалиста
+            role.isAdminOrHead -> Color(0xFFFFD54F)
+            role == CorporateRole.ITR -> Color(0xFF38BDF8)
+            status.rankIndex >= 3 -> Color(0xFFF59E0B)
+            else -> Color(0xFF34D399)
         }
-    }
-
-    val isCyberOrTech = remember(preset.id) {
-        preset.id in setOf(
-            "av_plc_shaman",
-            "av_metran_tamer",
-            "av_cyber_fitter",
-            "av_multimeter_knight",
-            "av_scheme_archmage",
-            "av_manometer_oracle",
-            "av_deadline_therapist",
-            "av_photo_sniper"
-        )
-    }
-    val isNinjaOrArctic = remember(preset.id) {
-        preset.id in setOf("av_cable_ninja", "av_arctic_shift_wolf", "av_estacada_hawk")
-    }
-    val isExecutiveLook = remember(role, preset.id) {
-        role.isAdminOrHead || preset.id in setOf("av_journal_lord", "av_cathode_baron", "av_night_briefing_legend")
     }
 
     Box(
         modifier = modifier
             .background(
-                Brush.linearGradient(
+                Brush.radialGradient(
                     colors = listOf(
+                        accentColor.copy(alpha = 0.65f),
                         bgColor,
-                        accentColor.copy(alpha = 0.55f),
-                        Color(0xFF0F172A)
+                        Color(0xFF090D16)
                     )
                 )
             ),
@@ -247,319 +233,854 @@ fun ModernWorkAvatarPortrait(
             val w = size.width
             val h = size.height
             val cx = w * 0.5f
-            val cy = h * 0.5f
 
-            // 1. Живое неоновое свечение и технологические дуги статуса на фоне
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        accentColor.copy(alpha = 0.45f),
-                        statusTrimColor.copy(alpha = 0.16f),
-                        Color.Transparent
-                    ),
-                    center = Offset(cx, h * 0.42f),
-                    radius = w * 0.52f
-                ),
-                radius = w * 0.52f,
-                center = Offset(cx, h * 0.42f)
-            )
+            // =========================================================================
+            // 1. МАГИЧЕСКАЯ / АНИМЕ АУРА НА ФОНЕ (индивидуальная для архетипа)
+            // =========================================================================
+            when (style) {
+                AvatarVisualStyle.ANIME_MAGE,
+                AvatarVisualStyle.FANTASY_ARCHMAGE,
+                AvatarVisualStyle.FANTASY_ORACLE,
+                AvatarVisualStyle.FANTASY_WARLOCK -> {
+                    // Магический рунический круг за спиной
+                    drawCircle(
+                        color = accentColor.copy(alpha = 0.45f),
+                        radius = w * 0.42f,
+                        center = Offset(cx, h * 0.42f),
+                        style = Stroke(width = w * 0.022f)
+                    )
+                    drawCircle(
+                        color = Color.White.copy(alpha = 0.35f),
+                        radius = w * 0.35f,
+                        center = Offset(cx, h * 0.42f),
+                        style = Stroke(width = w * 0.014f)
+                    )
+                    // 4 парящие мана-искры по углам
+                    drawCircle(color = Color.White, radius = w * 0.025f, center = Offset(w * 0.16f, h * 0.25f))
+                    drawCircle(color = accentColor, radius = w * 0.030f, center = Offset(w * 0.84f, h * 0.25f))
+                    drawCircle(color = accentColor, radius = w * 0.022f, center = Offset(w * 0.14f, h * 0.58f))
+                    drawCircle(color = Color.White, radius = w * 0.022f, center = Offset(w * 0.86f, h * 0.58f))
+                }
 
-            // Статусное внутреннее кольцо-радар
-            drawArc(
-                color = statusTrimColor.copy(alpha = 0.35f),
-                startAngle = -145f,
-                sweepAngle = 110f,
-                useCenter = false,
-                topLeft = Offset(w * 0.10f, h * 0.10f),
-                size = Size(w * 0.80f, h * 0.80f),
-                style = Stroke(width = w * 0.028f, cap = StrokeCap.Round)
-            )
-            drawArc(
-                color = accentColor.copy(alpha = 0.42f),
-                startAngle = -15f,
-                sweepAngle = 65f,
-                useCenter = false,
-                topLeft = Offset(w * 0.10f, h * 0.10f),
-                size = Size(w * 0.80f, h * 0.80f),
-                style = Stroke(width = w * 0.025f, cap = StrokeCap.Round)
-            )
+                AvatarVisualStyle.ANIME_SAMURAI,
+                AvatarVisualStyle.ANIME_INQUISITOR,
+                AvatarVisualStyle.ANIME_OVERLORD -> {
+                    // Всполохи молний и плазменных разрядов вокруг героя
+                    val bolt1 = Path().apply {
+                        moveTo(w * 0.18f, h * 0.16f)
+                        lineTo(w * 0.26f, h * 0.30f)
+                        lineTo(w * 0.19f, h * 0.34f)
+                        lineTo(w * 0.28f, h * 0.50f)
+                    }
+                    val bolt2 = Path().apply {
+                        moveTo(w * 0.82f, h * 0.16f)
+                        lineTo(w * 0.74f, h * 0.30f)
+                        lineTo(w * 0.81f, h * 0.34f)
+                        lineTo(w * 0.72f, h * 0.50f)
+                    }
+                    drawPath(bolt1, color = Color(0xFFFEF08A), style = Stroke(width = w * 0.028f, cap = StrokeCap.Round))
+                    drawPath(bolt2, color = Color(0xFFFEF08A), style = Stroke(width = w * 0.028f, cap = StrokeCap.Round))
+                }
 
-            // 2. Плечи и современная спецовка / китель по статусу
-            val coatColor = when {
-                isExecutiveLook -> Color(0xFF1E293B)
-                role == CorporateRole.ITR -> Color(0xFF172554)
-                else -> Color(0xFF1E3A8A)
+                AvatarVisualStyle.FANTASY_VALKYRIE -> {
+                    // Распахнутые небесные крылья за плечами
+                    val leftWing = Path().apply {
+                        moveTo(cx - w * 0.15f, h * 0.62f)
+                        cubicTo(w * 0.02f, h * 0.45f, w * 0.02f, h * 0.20f, w * 0.18f, h * 0.15f)
+                        cubicTo(w * 0.22f, h * 0.32f, w * 0.25f, h * 0.48f, cx - w * 0.10f, h * 0.68f)
+                        close()
+                    }
+                    val rightWing = Path().apply {
+                        moveTo(cx + w * 0.15f, h * 0.62f)
+                        cubicTo(w * 0.98f, h * 0.45f, w * 0.98f, h * 0.20f, w * 0.82f, h * 0.15f)
+                        cubicTo(w * 0.78f, h * 0.32f, w * 0.75f, h * 0.48f, cx + w * 0.10f, h * 0.68f)
+                        close()
+                    }
+                    drawPath(leftWing, color = Color(0xFFE0F2FE).copy(alpha = 0.75f))
+                    drawPath(rightWing, color = Color(0xFFE0F2FE).copy(alpha = 0.75f))
+                }
+
+                else -> {
+                    // Энергетический ореол персонажа
+                    drawArc(
+                        color = accentColor.copy(alpha = 0.5f),
+                        startAngle = -150f,
+                        sweepAngle = 120f,
+                        useCenter = false,
+                        topLeft = Offset(w * 0.09f, h * 0.09f),
+                        size = Size(w * 0.82f, h * 0.82f),
+                        style = Stroke(width = w * 0.026f, cap = StrokeCap.Round)
+                    )
+                    drawArc(
+                        color = statusTrimColor.copy(alpha = 0.45f),
+                        startAngle = -10f,
+                        sweepAngle = 70f,
+                        useCenter = false,
+                        topLeft = Offset(w * 0.09f, h * 0.09f),
+                        size = Size(w * 0.82f, h * 0.82f),
+                        style = Stroke(width = w * 0.026f, cap = StrokeCap.Round)
+                    )
+                }
             }
+
+            // =========================================================================
+            // 2. ДОСПЕХИ / ПЛАЩ / КОСТЮМ ПЕРСОНАЖА
+            // =========================================================================
+            val armorPrimary = when (style) {
+                AvatarVisualStyle.FANTASY_PALADIN,
+                AvatarVisualStyle.FANTASY_KNIGHT,
+                AvatarVisualStyle.FANTASY_BOGATYR -> Color(0xFF475569) // Стальной рыцарский доспех
+                AvatarVisualStyle.FANTASY_BARON,
+                AvatarVisualStyle.ANIME_DEMON_LORD,
+                AvatarVisualStyle.ANIME_SOVEREIGN -> Color(0xFF1E1B4B) // Благородный бархатный китель/мантия
+                AvatarVisualStyle.ANIME_SHINOBI -> Color(0xFF0F172A) // Тёмная броня шиноби
+                AvatarVisualStyle.ANIME_MECHA -> Color(0xFF312E81) // Кибер-корпус меха
+                else -> bgColor.copy(alpha = 0.95f)
+            }
+
+            // Высокий фэнтези-воротник плаща (для магов, барона, повелителя ночи, жнеца)
+            if (style in setOf(
+                    AvatarVisualStyle.ANIME_MAGE,
+                    AvatarVisualStyle.FANTASY_BARON,
+                    AvatarVisualStyle.ANIME_DEMON_LORD,
+                    AvatarVisualStyle.FANTASY_WARLOCK,
+                    AvatarVisualStyle.FANTASY_ARCHMAGE,
+                    AvatarVisualStyle.ANIME_PHANTOM
+                )
+            ) {
+                val capeCollar = Path().apply {
+                    moveTo(w * 0.18f, h * 0.78f)
+                    lineTo(w * 0.12f, h * 0.48f)
+                    lineTo(w * 0.30f, h * 0.62f)
+                    lineTo(w * 0.70f, h * 0.62f)
+                    lineTo(w * 0.88f, h * 0.48f)
+                    lineTo(w * 0.82f, h * 0.78f)
+                    close()
+                }
+                drawPath(capeCollar, color = armorPrimary)
+                drawPath(capeCollar, color = accentColor, style = Stroke(width = w * 0.02f))
+            }
+
+            // Торс и плечи
             val shouldersPath = Path().apply {
-                moveTo(w * 0.14f, h * 1.02f)
-                cubicTo(
-                    w * 0.16f, h * 0.72f,
-                    w * 0.32f, h * 0.67f,
-                    cx, h * 0.67f
-                )
-                cubicTo(
-                    w * 0.68f, h * 0.67f,
-                    w * 0.84f, h * 0.72f,
-                    w * 0.86f, h * 1.02f
-                )
+                moveTo(w * 0.12f, h * 1.02f)
+                cubicTo(w * 0.14f, h * 0.72f, w * 0.30f, h * 0.66f, cx, h * 0.66f)
+                cubicTo(w * 0.70f, h * 0.66f, w * 0.86f, h * 0.72f, w * 0.88f, h * 1.02f)
                 close()
             }
-            drawPath(path = shouldersPath, color = coatColor)
+            drawPath(path = shouldersPath, color = armorPrimary)
 
-            // Светоотражающие сигнальные полосы / лацканы на форме
-            drawLine(
-                color = accentColor.copy(alpha = 0.9f),
-                start = Offset(w * 0.31f, h * 0.74f),
-                end = Offset(w * 0.36f, h * 0.98f),
-                strokeWidth = w * 0.042f,
-                cap = StrokeCap.Round
-            )
-            drawLine(
-                color = accentColor.copy(alpha = 0.9f),
-                start = Offset(w * 0.69f, h * 0.74f),
-                end = Offset(w * 0.64f, h * 0.98f),
-                strokeWidth = w * 0.042f,
-                cap = StrokeCap.Round
-            )
-
-            // V-образный воротник и галстук/молния по статусу
-            val collarPath = Path().apply {
-                moveTo(w * 0.40f, h * 0.68f)
-                lineTo(cx, h * 0.84f)
-                lineTo(w * 0.60f, h * 0.68f)
-                close()
-            }
-            drawPath(
-                path = collarPath,
-                color = if (isExecutiveLook) Color(0xFFF8FAFC) else accentColor.copy(alpha = 0.35f)
-            )
-            if (isExecutiveLook) {
-                // Галстук руководителя / главного специалиста
-                drawLine(
-                    color = statusTrimColor,
-                    start = Offset(cx, h * 0.73f),
-                    end = Offset(cx, h * 0.88f),
-                    strokeWidth = w * 0.045f,
-                    cap = StrokeCap.Round
+            // Крупные фэнтези-наплечники (паульдроны) для рыцарей, богатыря, кузнеца и меха
+            if (style in setOf(
+                    AvatarVisualStyle.FANTASY_PALADIN,
+                    AvatarVisualStyle.FANTASY_KNIGHT,
+                    AvatarVisualStyle.FANTASY_BOGATYR,
+                    AvatarVisualStyle.FANTASY_BERSERKER,
+                    AvatarVisualStyle.ANIME_MECHA
                 )
+            ) {
+                drawRoundRect(
+                    color = accentColor,
+                    topLeft = Offset(w * 0.11f, h * 0.68f),
+                    size = Size(w * 0.20f, h * 0.16f),
+                    cornerRadius = CornerRadius(w * 0.06f, w * 0.06f)
+                )
+                drawRoundRect(
+                    color = accentColor,
+                    topLeft = Offset(w * 0.69f, h * 0.68f),
+                    size = Size(w * 0.20f, h * 0.16f),
+                    cornerRadius = CornerRadius(w * 0.06f, w * 0.06f)
+                )
+            } else if (style == AvatarVisualStyle.ANIME_FENRIR) {
+                // Пушистый северный меховой воротник для Полярного волка
+                for (i in -3..3) {
+                    drawCircle(
+                        color = Color(0xFFF1F5F9),
+                        radius = w * 0.065f,
+                        center = Offset(cx + i * (w * 0.08f), h * 0.72f + kotlin.math.abs(i) * (h * 0.015f))
+                    )
+                }
             }
 
-            // Погоны статуса (лычки по рангу 1..4) на плечах
+            // Центральный магический кристалл / эмблема на груди
+            drawCircle(
+                color = Color(0xFF0F172A),
+                radius = w * 0.065f,
+                center = Offset(cx, h * 0.80f)
+            )
+            drawCircle(
+                color = accentColor,
+                radius = w * 0.042f,
+                center = Offset(cx, h * 0.80f)
+            )
+
+            // Ранговые звёзды статуса сотрудника на плечах (1..4)
             val rankBars = status.rankIndex.coerceIn(1, 4)
             for (i in 0 until rankBars) {
-                val offsetStep = i * (w * 0.036f)
-                // Левый погон
+                val step = i * (w * 0.036f)
                 drawCircle(
                     color = statusTrimColor,
-                    radius = w * 0.017f,
-                    center = Offset(w * 0.25f + offsetStep, h * 0.75f - (i * h * 0.008f))
+                    radius = w * 0.016f,
+                    center = Offset(w * 0.23f + step, h * 0.76f)
                 )
-                // Правый погон
                 drawCircle(
                     color = statusTrimColor,
-                    radius = w * 0.017f,
-                    center = Offset(w * 0.75f - offsetStep, h * 0.75f - (i * h * 0.008f))
+                    radius = w * 0.016f,
+                    center = Offset(w * 0.77f - step, h * 0.76f)
                 )
             }
 
-            // 3. Шея и голова персонажа
-            val skinBase = Color(0xFFFED7AA)
-            val skinShadow = Color(0xFFFDBA74)
-            drawRoundRect(
-                color = skinShadow,
-                topLeft = Offset(cx - w * 0.08f, h * 0.57f),
-                size = Size(w * 0.16f, h * 0.15f),
-                cornerRadius = CornerRadius(w * 0.05f, w * 0.05f)
-            )
-
-            // Уши / гарнитура связи
-            drawCircle(
-                color = skinShadow,
-                radius = w * 0.048f,
-                center = Offset(cx - w * 0.21f, h * 0.46f)
-            )
-            drawCircle(
-                color = skinShadow,
-                radius = w * 0.048f,
-                center = Offset(cx + w * 0.21f, h * 0.46f)
-            )
-
-            // Овал лица с мягким градиентом
-            drawRoundRect(
-                brush = Brush.verticalGradient(
-                    colors = listOf(skinBase, skinShadow),
-                    startY = h * 0.28f,
-                    endY = h * 0.64f
-                ),
-                topLeft = Offset(cx - w * 0.20f, h * 0.28f),
-                size = Size(w * 0.40f, h * 0.35f),
-                cornerRadius = CornerRadius(w * 0.18f, w * 0.18f)
-            )
-
-            // 4. Выразительное лицо: визор / кибер-очки / живые глаза и уверенная улыбка
-            if (isNinjaOrArctic) {
-                // Балаклава ниндзя КВВГ или полярный бафф зимнего обхода
-                val maskPath = Path().apply {
-                    moveTo(cx - w * 0.20f, h * 0.48f)
-                    lineTo(cx + w * 0.20f, h * 0.48f)
-                    lineTo(cx + w * 0.17f, h * 0.64f)
-                    quadraticBezierTo(cx, h * 0.68f, cx - w * 0.17f, h * 0.64f)
+            // =========================================================================
+            // 3. ГОЛОВА И ЛИЦО (Аниме-контур с заострённым подбородком или спец-шлем)
+            // =========================================================================
+            if (style == AvatarVisualStyle.FANTASY_KNIGHT) {
+                // Полный рыцарский шлем крестоносца/паладина с неоновым Т-визором
+                val helmPath = Path().apply {
+                    moveTo(cx - w * 0.21f, h * 0.25f)
+                    cubicTo(cx - w * 0.22f, h * 0.12f, cx + w * 0.22f, h * 0.12f, cx + w * 0.21f, h * 0.25f)
+                    lineTo(cx + w * 0.20f, h * 0.56f)
+                    lineTo(cx, h * 0.66f)
+                    lineTo(cx - w * 0.20f, h * 0.56f)
                     close()
                 }
                 drawPath(
-                    path = maskPath,
-                    color = if (preset.id == "av_arctic_shift_wolf") Color(0xFF0284C7) else Color(0xFF0F172A)
-                )
-            } else {
-                // Уверенная живая улыбка специалиста
-                drawArc(
-                    color = Color(0xFF7C2D12),
-                    startAngle = 15f,
-                    sweepAngle = 150f,
-                    useCenter = false,
-                    topLeft = Offset(cx - w * 0.075f, h * 0.50f),
-                    size = Size(w * 0.15f, h * 0.075f),
-                    style = Stroke(width = w * 0.024f, cap = StrokeCap.Round)
-                )
-            }
-
-            if (isCyberOrTech || role == CorporateRole.ITR) {
-                // Современный светящийся AR-визор / тактические очки КИПиА и АСУТП
-                drawRoundRect(
+                    path = helmPath,
                     brush = Brush.horizontalGradient(
-                        colors = listOf(
-                            accentColor,
-                            Color(0xFF38BDF8),
-                            statusTrimColor
-                        )
-                    ),
-                    topLeft = Offset(cx - w * 0.18f, h * 0.39f),
-                    size = Size(w * 0.36f, h * 0.105f),
-                    cornerRadius = CornerRadius(w * 0.05f, w * 0.05f)
+                        colors = listOf(Color(0xFF94A3B8), Color(0xFFF8FAFC), Color(0xFF64748B))
+                    )
+                )
+                drawPath(helmPath, color = accentColor, style = Stroke(width = w * 0.022f))
+                // Светящийся бирюзовый T-образный визор рыцаря
+                drawRoundRect(
+                    color = Color(0xFF0F172A),
+                    topLeft = Offset(cx - w * 0.15f, h * 0.37f),
+                    size = Size(w * 0.30f, h * 0.065f),
+                    cornerRadius = CornerRadius(w * 0.02f, w * 0.02f)
                 )
                 drawRoundRect(
-                    color = Color.White.copy(alpha = 0.85f),
-                    topLeft = Offset(cx - w * 0.18f, h * 0.39f),
-                    size = Size(w * 0.36f, h * 0.105f),
-                    cornerRadius = CornerRadius(w * 0.05f, w * 0.05f),
-                    style = Stroke(width = w * 0.016f)
+                    color = accentColor,
+                    topLeft = Offset(cx - w * 0.13f, h * 0.385f),
+                    size = Size(w * 0.26f, h * 0.035f),
+                    cornerRadius = CornerRadius(w * 0.015f, w * 0.015f)
                 )
-                // Блик на визоре
-                drawLine(
-                    color = Color.White.copy(alpha = 0.8f),
-                    start = Offset(cx - w * 0.12f, h * 0.42f),
-                    end = Offset(cx - w * 0.03f, h * 0.42f),
-                    strokeWidth = w * 0.02f,
-                    cap = StrokeCap.Round
+                drawRoundRect(
+                    color = Color(0xFF0F172A),
+                    topLeft = Offset(cx - w * 0.028f, h * 0.37f),
+                    size = Size(w * 0.056f, h * 0.22f),
+                    cornerRadius = CornerRadius(w * 0.02f, w * 0.02f)
                 )
+                // Рыцарский плюмаж (перо) на макушке
+                val plume = Path().apply {
+                    moveTo(cx, h * 0.16f)
+                    cubicTo(cx + w * 0.05f, h * 0.02f, cx + w * 0.28f, h * 0.06f, cx + w * 0.24f, h * 0.22f)
+                    close()
+                }
+                drawPath(plume, color = accentColor)
+            } else if (style == AvatarVisualStyle.ANIME_MECHA) {
+                // Полный футуристический шлем Аниме-Меха (Gundam стиль) с V-антенной
+                val mechaHead = Path().apply {
+                    moveTo(cx - w * 0.22f, h * 0.26f)
+                    lineTo(cx, h * 0.16f)
+                    lineTo(cx + w * 0.22f, h * 0.26f)
+                    lineTo(cx + w * 0.20f, h * 0.56f)
+                    lineTo(cx, h * 0.65f)
+                    lineTo(cx - w * 0.20f, h * 0.56f)
+                    close()
+                }
+                drawPath(mechaHead, color = Color(0xFFE2E8F0))
+                drawPath(mechaHead, color = accentColor, style = Stroke(width = w * 0.022f))
+                // Тёмная маска вокруг глаз меха
+                drawRoundRect(
+                    color = Color(0xFF0F172A),
+                    topLeft = Offset(cx - w * 0.17f, h * 0.36f),
+                    size = Size(w * 0.34f, h * 0.11f),
+                    cornerRadius = CornerRadius(w * 0.03f, w * 0.03f)
+                )
+                // Светящиеся двойные зелёно-голубые сенсоры глаз меха
+                drawRect(
+                    color = Color(0xFF38BDF8),
+                    topLeft = Offset(cx - w * 0.13f, h * 0.39f),
+                    size = Size(w * 0.09f, h * 0.048f)
+                )
+                drawRect(
+                    color = Color(0xFF38BDF8),
+                    topLeft = Offset(cx + w * 0.04f, h * 0.39f),
+                    size = Size(w * 0.09f, h * 0.048f)
+                )
+                // Красный щиток подбородка меха
+                drawRoundRect(
+                    color = Color(0xFFEF4444),
+                    topLeft = Offset(cx - w * 0.06f, h * 0.54f),
+                    size = Size(w * 0.12f, h * 0.08f),
+                    cornerRadius = CornerRadius(w * 0.02f, w * 0.02f)
+                )
+                // Золотая V-образная антенна Gundam на лбу
+                val vFin = Path().apply {
+                    moveTo(cx, h * 0.31f)
+                    lineTo(cx - w * 0.28f, h * 0.10f)
+                    lineTo(cx - w * 0.22f, h * 0.08f)
+                    lineTo(cx, h * 0.25f)
+                    lineTo(cx + w * 0.22f, h * 0.08f)
+                    lineTo(cx + w * 0.28f, h * 0.10f)
+                    close()
+                }
+                drawPath(vFin, color = Color(0xFFFACC15))
+                drawCircle(color = Color(0xFFEF4444), radius = w * 0.035f, center = Offset(cx, h * 0.28f))
             } else {
-                // Живые глаза с бликами и бровями
-                val leftEyeX = cx - w * 0.085f
-                val rightEyeX = cx + w * 0.085f
+                // Аниме/Фэнтези лицо персонажа
+                val skinTop = when (style) {
+                    AvatarVisualStyle.ANIME_DEMON_LORD,
+                    AvatarVisualStyle.FANTASY_WARLOCK,
+                    AvatarVisualStyle.FANTASY_BARON -> Color(0xFFF1F5F9) // Благородный бледный оттенок
+                    else -> Color(0xFFFFEDD5)
+                }
+                val skinBottom = when (style) {
+                    AvatarVisualStyle.ANIME_DEMON_LORD,
+                    AvatarVisualStyle.FANTASY_WARLOCK,
+                    AvatarVisualStyle.FANTASY_BARON -> Color(0xFFE2E8F0)
+                    else -> Color(0xFFFED7AA)
+                }
+
+                // Шея
+                drawRoundRect(
+                    color = skinBottom,
+                    topLeft = Offset(cx - w * 0.07f, h * 0.56f),
+                    size = Size(w * 0.14f, h * 0.14f),
+                    cornerRadius = CornerRadius(w * 0.04f, w * 0.04f)
+                )
+
+                // Эльфийские/аниме уши
+                val isPointedEars = style in setOf(
+                    AvatarVisualStyle.FANTASY_SHAMAN,
+                    AvatarVisualStyle.FANTASY_ARCHMAGE,
+                    AvatarVisualStyle.FANTASY_BARON,
+                    AvatarVisualStyle.ANIME_DEMON_LORD,
+                    AvatarVisualStyle.FANTASY_WARLOCK
+                )
+                if (isPointedEars) {
+                    val leftEar = Path().apply {
+                        moveTo(cx - w * 0.19f, h * 0.41f)
+                        lineTo(cx - w * 0.31f, h * 0.37f)
+                        lineTo(cx - w * 0.19f, h * 0.49f)
+                        close()
+                    }
+                    val rightEar = Path().apply {
+                        moveTo(cx + w * 0.19f, h * 0.41f)
+                        lineTo(cx + w * 0.31f, h * 0.37f)
+                        lineTo(cx + w * 0.19f, h * 0.49f)
+                        close()
+                    }
+                    drawPath(leftEar, color = skinBottom)
+                    drawPath(rightEar, color = skinBottom)
+                } else {
+                    drawCircle(color = skinBottom, radius = w * 0.042f, center = Offset(cx - w * 0.20f, h * 0.45f))
+                    drawCircle(color = skinBottom, radius = w * 0.042f, center = Offset(cx + w * 0.20f, h * 0.45f))
+                }
+
+                // Контур лица в аниме-стиле (с выраженным подбородком)
+                val facePath = Path().apply {
+                    moveTo(cx - w * 0.20f, h * 0.32f)
+                    cubicTo(cx - w * 0.20f, h * 0.22f, cx + w * 0.20f, h * 0.22f, cx + w * 0.20f, h * 0.32f)
+                    lineTo(cx + w * 0.19f, h * 0.48f)
+                    cubicTo(cx + w * 0.16f, h * 0.56f, cx + w * 0.06f, h * 0.62f, cx, h * 0.63f)
+                    cubicTo(cx - w * 0.06f, h * 0.62f, cx - w * 0.16f, h * 0.56f, cx - w * 0.19f, h * 0.48f)
+                    close()
+                }
+                drawPath(
+                    path = facePath,
+                    brush = Brush.verticalGradient(colors = listOf(skinTop, skinBottom))
+                )
+
+                // =========================================================================
+                // 4. ВЫРАЗИТЕЛЬНЫЕ АНИМЕ-ГЛАЗА, МАСКИ, БОРОДЫ И ЭМОЦИИ
+                // =========================================================================
+                val leftEyeX = cx - w * 0.088f
+                val rightEyeX = cx + w * 0.088f
                 val eyeY = h * 0.445f
 
-                drawCircle(color = Color(0xFF0F172A), radius = w * 0.030f, center = Offset(leftEyeX, eyeY))
-                drawCircle(color = Color(0xFF0F172A), radius = w * 0.030f, center = Offset(rightEyeX, eyeY))
-                // Живые блики в глазах
-                drawCircle(
-                    color = Color.White,
-                    radius = w * 0.011f,
-                    center = Offset(leftEyeX - w * 0.008f, eyeY - h * 0.008f)
-                )
-                drawCircle(
-                    color = Color.White,
-                    radius = w * 0.011f,
-                    center = Offset(rightEyeX - w * 0.008f, eyeY - h * 0.008f)
-                )
-                // Выразительные брови
-                drawLine(
-                    color = Color(0xFF451A03),
-                    start = Offset(leftEyeX - w * 0.04f, eyeY - h * 0.045f),
-                    end = Offset(leftEyeX + w * 0.035f, eyeY - h * 0.052f),
-                    strokeWidth = w * 0.022f,
-                    cap = StrokeCap.Round
-                )
-                drawLine(
-                    color = Color(0xFF451A03),
-                    start = Offset(rightEyeX - w * 0.035f, eyeY - h * 0.052f),
-                    end = Offset(rightEyeX + w * 0.04f, eyeY - h * 0.045f),
-                    strokeWidth = w * 0.022f,
-                    cap = StrokeCap.Round
-                )
+                // Крупные выразительные аниме-глаза с цветной радужкой и двойным бликом
+                val drawAnimeEye: (Float, Float, Color, Boolean) -> Unit = { ex, ey, irisColor, isWink ->
+                    if (isWink) {
+                        drawArc(
+                            color = Color(0xFF1E293B),
+                            startAngle = 195f,
+                            sweepAngle = 150f,
+                            useCenter = false,
+                            topLeft = Offset(ex - w * 0.048f, ey - h * 0.02f),
+                            size = Size(w * 0.096f, h * 0.055f),
+                            style = Stroke(width = w * 0.024f, cap = StrokeCap.Round)
+                        )
+                    } else {
+                        // Белок глаза
+                        drawRoundRect(
+                            color = Color.White,
+                            topLeft = Offset(ex - w * 0.050f, ey - h * 0.038f),
+                            size = Size(w * 0.100f, h * 0.076f),
+                            cornerRadius = CornerRadius(w * 0.032f, w * 0.032f)
+                        )
+                        // Яркая радужка
+                        drawCircle(
+                            color = irisColor,
+                            radius = w * 0.036f,
+                            center = Offset(ex, ey)
+                        )
+                        // Тёмный зрачок
+                        drawCircle(
+                            color = Color(0xFF0F172A),
+                            radius = w * 0.018f,
+                            center = Offset(ex, ey)
+                        )
+                        // Крупный верхний и малый нижний аниме-блики
+                        drawCircle(
+                            color = Color.White,
+                            radius = w * 0.013f,
+                            center = Offset(ex - w * 0.012f, ey - h * 0.012f)
+                        )
+                        drawCircle(
+                            color = Color.White.copy(alpha = 0.85f),
+                            radius = w * 0.007f,
+                            center = Offset(ex + w * 0.012f, ey + h * 0.012f)
+                        )
+                        // Верхняя выразительная аниме-ресница
+                        drawLine(
+                            color = Color(0xFF0F172A),
+                            start = Offset(ex - w * 0.052f, ey - h * 0.032f),
+                            end = Offset(ex + w * 0.052f, ey - h * 0.036f),
+                            strokeWidth = w * 0.024f,
+                            cap = StrokeCap.Round
+                        )
+                    }
+                }
 
-                if (isExecutiveLook) {
-                    // Стильная статусная оправа очков руководителя
+                if (style == AvatarVisualStyle.ANIME_PHANTOM) {
+                    // Белая маскарадная маска Призрачного жнеца (Phantom Thief)
+                    val dominoMask = Path().apply {
+                        moveTo(cx - w * 0.20f, h * 0.38f)
+                        lineTo(cx, h * 0.42f)
+                        lineTo(cx + w * 0.20f, h * 0.38f)
+                        lineTo(cx + w * 0.18f, h * 0.49f)
+                        lineTo(cx, h * 0.46f)
+                        lineTo(cx - w * 0.18f, h * 0.49f)
+                        close()
+                    }
+                    drawPath(dominoMask, color = Color(0xFFF8FAFC))
+                    drawPath(dominoMask, color = accentColor, style = Stroke(width = w * 0.016f))
+                }
+
+                val eyeIrisColor = when (style) {
+                    AvatarVisualStyle.FANTASY_BERSERKER,
+                    AvatarVisualStyle.ANIME_DEMON_LORD,
+                    AvatarVisualStyle.ANIME_SHINOBI -> Color(0xFFEF4444) // Рубиново-алые аниме-глаза
+                    AvatarVisualStyle.ANIME_INQUISITOR,
+                    AvatarVisualStyle.ANIME_SAMURAI,
+                    AvatarVisualStyle.ANIME_SOVEREIGN -> Color(0xFFF59E0B) // Золотые глаза
+                    else -> accentColor
+                }
+
+                val winkLeft = style == AvatarVisualStyle.ANIME_ALCHEMIST
+                val winkRight = style == AvatarVisualStyle.ANIME_SNIPER
+                drawAnimeEye(leftEyeX, eyeY, eyeIrisColor, winkLeft)
+                drawAnimeEye(rightEyeX, eyeY, eyeIrisColor, winkRight)
+
+                // Голографический снайперский прицел на глазу у Снайпера фотофиксации
+                if (style == AvatarVisualStyle.ANIME_SNIPER) {
                     drawCircle(
-                        color = statusTrimColor,
-                        radius = w * 0.058f,
+                        color = Color(0xFFF43F5E),
+                        radius = w * 0.062f,
                         center = Offset(leftEyeX, eyeY),
-                        style = Stroke(width = w * 0.016f)
-                    )
-                    drawCircle(
-                        color = statusTrimColor,
-                        radius = w * 0.058f,
-                        center = Offset(rightEyeX, eyeY),
-                        style = Stroke(width = w * 0.016f)
+                        style = Stroke(width = w * 0.018f)
                     )
                     drawLine(
-                        color = statusTrimColor,
-                        start = Offset(leftEyeX + w * 0.055f, eyeY),
-                        end = Offset(rightEyeX - w * 0.055f, eyeY),
-                        strokeWidth = w * 0.015f
+                        color = Color(0xFFF43F5E),
+                        start = Offset(leftEyeX - w * 0.08f, eyeY),
+                        end = Offset(leftEyeX + w * 0.08f, eyeY),
+                        strokeWidth = w * 0.014f
+                    )
+                    drawLine(
+                        color = Color(0xFFF43F5E),
+                        start = Offset(leftEyeX, eyeY - h * 0.08f),
+                        end = Offset(leftEyeX, eyeY + h * 0.08f),
+                        strokeWidth = w * 0.014f
                     )
                 }
+
+                // Аниме-очки с диагональным бликом для Лорда-стратега и Профессора
+                if (style == AvatarVisualStyle.ANIME_SOVEREIGN || style == AvatarVisualStyle.ANIME_PROFESSOR) {
+                    drawRoundRect(
+                        color = Color(0xFFFACC15),
+                        topLeft = Offset(leftEyeX - w * 0.06f, eyeY - h * 0.045f),
+                        size = Size(w * 0.12f, h * 0.09f),
+                        cornerRadius = CornerRadius(w * 0.02f, w * 0.02f),
+                        style = Stroke(width = w * 0.018f)
+                    )
+                    drawRoundRect(
+                        color = Color(0xFFFACC15),
+                        topLeft = Offset(rightEyeX - w * 0.06f, eyeY - h * 0.045f),
+                        size = Size(w * 0.12f, h * 0.09f),
+                        cornerRadius = CornerRadius(w * 0.02f, w * 0.02f),
+                        style = Stroke(width = w * 0.018f)
+                    )
+                    drawLine(
+                        color = Color(0xFFFACC15),
+                        start = Offset(leftEyeX + w * 0.06f, eyeY),
+                        end = Offset(rightEyeX - w * 0.06f, eyeY),
+                        strokeWidth = w * 0.018f
+                    )
+                }
+
+                // Боевая раскраска шамана / шрам волка на щеках
+                if (style == AvatarVisualStyle.FANTASY_SHAMAN) {
+                    drawLine(
+                        color = accentColor,
+                        start = Offset(leftEyeX - w * 0.04f, eyeY + h * 0.055f),
+                        end = Offset(leftEyeX + w * 0.02f, eyeY + h * 0.075f),
+                        strokeWidth = w * 0.022f,
+                        cap = StrokeCap.Round
+                    )
+                    drawLine(
+                        color = accentColor,
+                        start = Offset(rightEyeX + w * 0.04f, eyeY + h * 0.055f),
+                        end = Offset(rightEyeX - w * 0.02f, eyeY + h * 0.075f),
+                        strokeWidth = w * 0.022f,
+                        cap = StrokeCap.Round
+                    )
+                }
+
+                // Нижняя часть лица: маска шиноби / богатырская борода / вампирские клыки / аниме-ухмылка
+                when (style) {
+                    AvatarVisualStyle.ANIME_SHINOBI -> {
+                        val ninjaMask = Path().apply {
+                            moveTo(cx - w * 0.19f, h * 0.49f)
+                            lineTo(cx + w * 0.19f, h * 0.49f)
+                            lineTo(cx + w * 0.15f, h * 0.61f)
+                            lineTo(cx, h * 0.64f)
+                            lineTo(cx - w * 0.15f, h * 0.61f)
+                            close()
+                        }
+                        drawPath(ninjaMask, color = Color(0xFF0F172A))
+                        drawLine(
+                            color = accentColor,
+                            start = Offset(cx - w * 0.18f, h * 0.49f),
+                            end = Offset(cx + w * 0.18f, h * 0.49f),
+                            strokeWidth = w * 0.018f
+                        )
+                    }
+
+                    AvatarVisualStyle.FANTASY_PALADIN,
+                    AvatarVisualStyle.FANTASY_BOGATYR -> {
+                        // Могучая окладистая борода паладина / богатыря
+                        val beardColor = if (style == AvatarVisualStyle.FANTASY_PALADIN) Color(0xFFE2E8F0) else Color(0xFF78350F)
+                        val beardPath = Path().apply {
+                            moveTo(cx - w * 0.19f, h * 0.49f)
+                            quadraticTo(cx, h * 0.54f, cx + w * 0.19f, h * 0.49f)
+                            lineTo(cx + w * 0.16f, h * 0.64f)
+                            lineTo(cx, h * 0.72f)
+                            lineTo(cx - w * 0.16f, h * 0.64f)
+                            close()
+                        }
+                        drawPath(beardPath, color = beardColor)
+                        // Уверенная улыбка в усах
+                        drawArc(
+                            color = Color.White,
+                            startAngle = 20f,
+                            sweepAngle = 140f,
+                            useCenter = false,
+                            topLeft = Offset(cx - w * 0.06f, h * 0.52f),
+                            size = Size(w * 0.12f, h * 0.05f),
+                            style = Stroke(width = w * 0.02f, cap = StrokeCap.Round)
+                        )
+                    }
+
+                    AvatarVisualStyle.FANTASY_BARON,
+                    AvatarVisualStyle.ANIME_DEMON_LORD,
+                    AvatarVisualStyle.ANIME_FENRIR,
+                    AvatarVisualStyle.FANTASY_BERSERKER -> {
+                        // Дерзкая аниме-ухмылка с острым клыком
+                        drawArc(
+                            color = Color(0xFF451A03),
+                            startAngle = 10f,
+                            sweepAngle = 145f,
+                            useCenter = false,
+                            topLeft = Offset(cx - w * 0.075f, h * 0.51f),
+                            size = Size(w * 0.15f, h * 0.065f),
+                            style = Stroke(width = w * 0.022f, cap = StrokeCap.Round)
+                        )
+                        val fang = Path().apply {
+                            moveTo(cx + w * 0.03f, h * 0.55f)
+                            lineTo(cx + w * 0.05f, h * 0.59f)
+                            lineTo(cx + w * 0.068f, h * 0.545f)
+                            close()
+                        }
+                        drawPath(fang, color = Color.White)
+                    }
+
+                    else -> {
+                        // Живая уверенная аниме-улыбка
+                        drawArc(
+                            color = Color(0xFF7C2D12),
+                            startAngle = 15f,
+                            sweepAngle = 150f,
+                            useCenter = false,
+                            topLeft = Offset(cx - w * 0.07f, h * 0.51f),
+                            size = Size(w * 0.14f, h * 0.065f),
+                            style = Stroke(width = w * 0.023f, cap = StrokeCap.Round)
+                        )
+                    }
+                }
+
+                // =========================================================================
+                // 5. АНИМЕ-ПРИЧЁСКИ И ФЭНТЕЗИ ГОЛОВНЫЕ УБОРЫ (22 уникальных силуэта)
+                // =========================================================================
+                when (style) {
+                    AvatarVisualStyle.ANIME_MAGE,
+                    AvatarVisualStyle.ANIME_SAMURAI,
+                    AvatarVisualStyle.ANIME_SHINOBI,
+                    AvatarVisualStyle.ANIME_INQUISITOR,
+                    AvatarVisualStyle.ANIME_OVERLORD -> {
+                        // Динамичная колючая аниме-причёска (Spiky Anime Hair) с индивидуальным цветом
+                        val hairColor = when (style) {
+                            AvatarVisualStyle.ANIME_MAGE -> Color(0xFF2563EB) // Кобальтово-синий маг
+                            AvatarVisualStyle.ANIME_SAMURAI -> Color(0xFFF97316) // Огненно-рыжий самурай
+                            AvatarVisualStyle.ANIME_SHINOBI -> Color(0xFFF1F5F9) // Серебристо-белый шиноби
+                            AvatarVisualStyle.ANIME_INQUISITOR -> Color(0xFFFACC15) // Золотистый грозовой магистр
+                            else -> Color(0xFF4ADE80) // Неоново-зелёный Super-Saiyan 2500В
+                        }
+                        val spikyHair = Path().apply {
+                            moveTo(cx - w * 0.22f, h * 0.38f)
+                            lineTo(cx - w * 0.32f, h * 0.25f)
+                            lineTo(cx - w * 0.20f, h * 0.24f)
+                            lineTo(cx - w * 0.25f, h * 0.10f)
+                            lineTo(cx - w * 0.10f, h * 0.19f)
+                            lineTo(cx, h * 0.05f)
+                            lineTo(cx + w * 0.10f, h * 0.19f)
+                            lineTo(cx + w * 0.25f, h * 0.10f)
+                            lineTo(cx + w * 0.20f, h * 0.24f)
+                            lineTo(cx + w * 0.32f, h * 0.25f)
+                            lineTo(cx + w * 0.22f, h * 0.38f)
+                            // Чёлка на лоб
+                            lineTo(cx + w * 0.12f, h * 0.30f)
+                            lineTo(cx + w * 0.04f, h * 0.37f)
+                            lineTo(cx - w * 0.04f, h * 0.29f)
+                            lineTo(cx - w * 0.12f, h * 0.36f)
+                            close()
+                        }
+                        drawPath(spikyHair, color = hairColor)
+
+                        // Повязка шиноби / хатимаки самурая на лбу
+                        if (style == AvatarVisualStyle.ANIME_SHINOBI || style == AvatarVisualStyle.ANIME_SAMURAI) {
+                            drawRoundRect(
+                                color = if (style == AvatarVisualStyle.ANIME_SHINOBI) Color(0xFF1E293B) else Color(0xFFDC2626),
+                                topLeft = Offset(cx - w * 0.21f, h * 0.29f),
+                                size = Size(w * 0.42f, h * 0.065f),
+                                cornerRadius = CornerRadius(w * 0.02f, w * 0.02f)
+                            )
+                            // Металлическая пластина протектора
+                            drawRoundRect(
+                                color = Color(0xFFE2E8F0),
+                                topLeft = Offset(cx - w * 0.09f, h * 0.30f),
+                                size = Size(w * 0.18f, h * 0.045f),
+                                cornerRadius = CornerRadius(w * 0.01f, w * 0.01f)
+                            )
+                        }
+                    }
+
+                    AvatarVisualStyle.FANTASY_SHAMAN,
+                    AvatarVisualStyle.ANIME_DEMON_LORD,
+                    AvatarVisualStyle.FANTASY_BERSERKER -> {
+                        // Рогатый головной убор Шамана / Повелителя ночи / Кузнеца-берсерка
+                        val hairColor = when (style) {
+                            AvatarVisualStyle.FANTASY_SHAMAN -> Color(0xFF581C87)
+                            AvatarVisualStyle.ANIME_DEMON_LORD -> Color(0xFF1E1B4B)
+                            else -> Color(0xFF991B1B)
+                        }
+                        drawArc(
+                            color = hairColor,
+                            startAngle = 180f,
+                            sweepAngle = 180f,
+                            useCenter = true,
+                            topLeft = Offset(cx - w * 0.22f, h * 0.15f),
+                            size = Size(w * 0.44f, h * 0.36f)
+                        )
+                        // Изогнутые фэнтези-рога
+                        val leftHorn = Path().apply {
+                            moveTo(cx - w * 0.14f, h * 0.26f)
+                            cubicTo(cx - w * 0.34f, h * 0.22f, cx - w * 0.36f, h * 0.06f, cx - w * 0.20f, h * 0.06f)
+                            cubicTo(cx - w * 0.24f, h * 0.14f, cx - w * 0.20f, h * 0.20f, cx - w * 0.08f, h * 0.22f)
+                            close()
+                        }
+                        val rightHorn = Path().apply {
+                            moveTo(cx + w * 0.14f, h * 0.26f)
+                            cubicTo(cx + w * 0.34f, h * 0.22f, cx + w * 0.36f, h * 0.06f, cx + w * 0.20f, h * 0.06f)
+                            cubicTo(cx + w * 0.24f, h * 0.14f, cx + w * 0.20f, h * 0.20f, cx + w * 0.08f, h * 0.22f)
+                            close()
+                        }
+                        val hornColor = if (style == AvatarVisualStyle.ANIME_DEMON_LORD) Color(0xFFFACC15) else Color(0xFFF8FAFC)
+                        drawPath(leftHorn, color = hornColor)
+                        drawPath(rightHorn, color = hornColor)
+                        // Светящийся рунный камень во лбу
+                        drawCircle(color = accentColor, radius = w * 0.04f, center = Offset(cx, h * 0.27f))
+                    }
+
+                    AvatarVisualStyle.FANTASY_WARLOCK,
+                    AvatarVisualStyle.ANIME_ALCHEMIST -> {
+                        // Остроконечная фэнтези-шляпа мага / охотника-алхимика с пряжкой
+                        val hatColor = if (style == AvatarVisualStyle.FANTASY_WARLOCK) Color(0xFF4C1D95) else Color(0xFF14532D)
+                        val hatCone = Path().apply {
+                            moveTo(cx - w * 0.20f, h * 0.31f)
+                            lineTo(cx + w * 0.06f, h * 0.04f)
+                            lineTo(cx + w * 0.24f, h * 0.08f)
+                            lineTo(cx + w * 0.20f, h * 0.31f)
+                            close()
+                        }
+                        drawPath(hatCone, color = hatColor)
+                        // Широкие поля шляпы
+                        drawRoundRect(
+                            color = hatColor,
+                            topLeft = Offset(cx - w * 0.32f, h * 0.28f),
+                            size = Size(w * 0.64f, h * 0.065f),
+                            cornerRadius = CornerRadius(w * 0.03f, w * 0.03f)
+                        )
+                        // Золотая лента и пряжка на шляпе
+                        drawRoundRect(
+                            color = Color(0xFFFACC15),
+                            topLeft = Offset(cx - w * 0.19f, h * 0.25f),
+                            size = Size(w * 0.38f, h * 0.04f),
+                            cornerRadius = CornerRadius(w * 0.01f, w * 0.01f)
+                        )
+                    }
+
+                    AvatarVisualStyle.ANIME_SOVEREIGN,
+                    AvatarVisualStyle.FANTASY_BARON,
+                    AvatarVisualStyle.ANIME_RANGER,
+                    AvatarVisualStyle.FANTASY_PALADIN -> {
+                        // Аристократическая аниме-причёска + Золотая корона / диадема
+                        val hairColor = when (style) {
+                            AvatarVisualStyle.ANIME_RANGER -> Color(0xFF059669)
+                            AvatarVisualStyle.FANTASY_BARON -> Color(0xFFE2E8F0)
+                            AvatarVisualStyle.FANTASY_PALADIN -> Color(0xFFCBD5E1)
+                            else -> Color(0xFF312E81)
+                        }
+                        drawArc(
+                            color = hairColor,
+                            startAngle = 180f,
+                            sweepAngle = 180f,
+                            useCenter = true,
+                            topLeft = Offset(cx - w * 0.22f, h * 0.16f),
+                            size = Size(w * 0.44f, h * 0.34f)
+                        )
+                        // Корона с зубцами и самоцветами
+                        val crown = Path().apply {
+                            moveTo(cx - w * 0.18f, h * 0.29f)
+                            lineTo(cx - w * 0.20f, h * 0.14f)
+                            lineTo(cx - w * 0.09f, h * 0.22f)
+                            lineTo(cx, h * 0.10f)
+                            lineTo(cx + w * 0.09f, h * 0.22f)
+                            lineTo(cx + w * 0.20f, h * 0.14f)
+                            lineTo(cx + w * 0.18f, h * 0.29f)
+                            close()
+                        }
+                        drawPath(crown, color = Color(0xFFFACC15))
+                        drawCircle(color = accentColor, radius = w * 0.028f, center = Offset(cx, h * 0.23f))
+                    }
+
+                    AvatarVisualStyle.FANTASY_BOGATYR -> {
+                        // Богатырский островерхий стальной шелом с золотым шпилем и наносником
+                        val shelom = Path().apply {
+                            moveTo(cx - w * 0.22f, h * 0.34f)
+                            cubicTo(cx - w * 0.20f, h * 0.16f, cx - w * 0.04f, h * 0.12f, cx, h * 0.04f)
+                            cubicTo(cx + w * 0.04f, h * 0.12f, cx + w * 0.20f, h * 0.16f, cx + w * 0.22f, h * 0.34f)
+                            close()
+                        }
+                        drawPath(shelom, color = Color(0xFF94A3B8))
+                        drawRoundRect(
+                            color = Color(0xFFFACC15),
+                            topLeft = Offset(cx - w * 0.23f, h * 0.31f),
+                            size = Size(w * 0.46f, h * 0.045f),
+                            cornerRadius = CornerRadius(w * 0.02f, w * 0.02f)
+                        )
+                        // Наносник богатырского шлема
+                        drawRoundRect(
+                            color = Color(0xFFFACC15),
+                            topLeft = Offset(cx - w * 0.022f, h * 0.31f),
+                            size = Size(w * 0.044f, h * 0.15f),
+                            cornerRadius = CornerRadius(w * 0.015f, w * 0.015f)
+                        )
+                    }
+
+                    AvatarVisualStyle.ANIME_FENRIR,
+                    AvatarVisualStyle.ANIME_SNIPER -> {
+                        // Ушки Полярного волка (Фенрира) или кибер-ушки Снайпера
+                        val earOuterColor = if (style == AvatarVisualStyle.ANIME_FENRIR) Color(0xFFE0F2FE) else Color(0xFFF472B6)
+                        val earInnerColor = if (style == AvatarVisualStyle.ANIME_FENRIR) Color(0xFF38BDF8) else Color(0xFF0F172A)
+                        drawArc(
+                            color = earOuterColor,
+                            startAngle = 180f,
+                            sweepAngle = 180f,
+                            useCenter = true,
+                            topLeft = Offset(cx - w * 0.22f, h * 0.17f),
+                            size = Size(w * 0.44f, h * 0.32f)
+                        )
+                        val leftWolfEar = Path().apply {
+                            moveTo(cx - w * 0.22f, h * 0.29f)
+                            lineTo(cx - w * 0.26f, h * 0.06f)
+                            lineTo(cx - w * 0.07f, h * 0.22f)
+                            close()
+                        }
+                        val rightWolfEar = Path().apply {
+                            moveTo(cx + w * 0.22f, h * 0.29f)
+                            lineTo(cx + w * 0.26f, h * 0.06f)
+                            lineTo(cx + w * 0.07f, h * 0.22f)
+                            close()
+                        }
+                        drawPath(leftWolfEar, color = earOuterColor)
+                        drawPath(rightWolfEar, color = earOuterColor)
+                        drawCircle(color = earInnerColor, radius = w * 0.035f, center = Offset(cx - w * 0.17f, h * 0.18f))
+                        drawCircle(color = earInnerColor, radius = w * 0.035f, center = Offset(cx + w * 0.17f, h * 0.18f))
+                    }
+
+                    AvatarVisualStyle.ANIME_PROFESSOR,
+                    AvatarVisualStyle.ANIME_PHANTOM -> {
+                        // Стимпанк-цилиндр Профессора с латунными гогглами / цилиндр Призрачного жнеца
+                        val hatBody = if (style == AvatarVisualStyle.ANIME_PROFESSOR) Color(0xFF78350F) else Color(0xFF3B0764)
+                        drawRoundRect(
+                            color = hatBody,
+                            topLeft = Offset(cx - w * 0.18f, h * 0.08f),
+                            size = Size(w * 0.36f, h * 0.24f),
+                            cornerRadius = CornerRadius(w * 0.04f, w * 0.04f)
+                        )
+                        drawRoundRect(
+                            color = hatBody,
+                            topLeft = Offset(cx - w * 0.28f, h * 0.29f),
+                            size = Size(w * 0.56f, h * 0.055f),
+                            cornerRadius = CornerRadius(w * 0.03f, w * 0.03f)
+                        )
+                        // Двойные стимпанк-линзы (гогглы) на тулье шляпы
+                        drawCircle(color = Color(0xFFFACC15), radius = w * 0.06f, center = Offset(cx - w * 0.075f, h * 0.24f))
+                        drawCircle(color = Color(0xFFFACC15), radius = w * 0.06f, center = Offset(cx + w * 0.075f, h * 0.24f))
+                        drawCircle(color = Color(0xFF38BDF8), radius = w * 0.038f, center = Offset(cx - w * 0.075f, h * 0.24f))
+                        drawCircle(color = Color(0xFF38BDF8), radius = w * 0.038f, center = Offset(cx + w * 0.075f, h * 0.24f))
+                    }
+
+                    else -> {
+                        // Мистический капюшон Архимага / Оракула / Валькирии со светящимся символом
+                        val hoodPath = Path().apply {
+                            moveTo(cx - w * 0.25f, h * 0.42f)
+                            cubicTo(cx - w * 0.26f, h * 0.14f, cx - w * 0.08f, h * 0.08f, cx, h * 0.05f)
+                            cubicTo(cx + w * 0.08f, h * 0.08f, cx + w * 0.26f, h * 0.14f, cx + w * 0.25f, h * 0.42f)
+                            cubicTo(cx + w * 0.16f, h * 0.26f, cx - w * 0.16f, h * 0.26f, cx - w * 0.25f, h * 0.42f)
+                            close()
+                        }
+                        drawPath(hoodPath, color = accentColor)
+                        drawCircle(color = Color(0xFFFACC15), radius = w * 0.042f, center = Offset(cx, h * 0.22f))
+                    }
+                }
             }
-
-            // 5. Современная каска по статусу (Белая с золотой эмблемой у ИТР/Руководителей, яркая профильная у специалистов)
-            val helmetMainColor = when {
-                role.isAdminOrHead -> Color(0xFFF8FAFC) // Белая командирская каска
-                role == CorporateRole.ITR -> Color(0xFFE2E8F0) // Светло-серебристая инженерная каска ИТР
-                else -> accentColor // Яркая профильная каска специалиста
-            }
-            val helmetDomePath = Path().apply {
-                moveTo(cx - w * 0.23f, h * 0.35f)
-                cubicTo(
-                    cx - w * 0.23f, h * 0.14f,
-                    cx + w * 0.23f, h * 0.14f,
-                    cx + w * 0.23f, h * 0.35f
-                )
-                close()
-            }
-            drawPath(path = helmetDomePath, color = helmetMainColor)
-
-            // Центральное ребро жёсткости на каске
-            drawRoundRect(
-                color = statusTrimColor,
-                topLeft = Offset(cx - w * 0.045f, h * 0.16f),
-                size = Size(w * 0.09f, h * 0.15f),
-                cornerRadius = CornerRadius(w * 0.03f, w * 0.03f)
-            )
-
-            // Козырёк каски
-            drawRoundRect(
-                color = statusTrimColor,
-                topLeft = Offset(cx - w * 0.26f, h * 0.32f),
-                size = Size(w * 0.52f, h * 0.055f),
-                cornerRadius = CornerRadius(w * 0.03f, w * 0.03f)
-            )
-
-            // Налобный светодиодный фонарь / индикатор статуса на каске
-            drawCircle(
-                color = Color(0xFF0F172A),
-                radius = w * 0.046f,
-                center = Offset(cx, h * 0.28f)
-            )
-            drawCircle(
-                color = if (role.isAdminOrHead) Color(0xFFFFD54F) else Color(0xFF38BDF8),
-                radius = w * 0.028f,
-                center = Offset(cx, h * 0.28f)
-            )
         }
 
-        // Крупный живой символ специализации в левом нижнем углу портрета
+        // Символ специализации в левом нижнем углу портрета
         Surface(
             shape = CircleShape,
-            color = Color(0xFF0F172A).copy(alpha = 0.88f),
+            color = Color(0xFF0F172A).copy(alpha = 0.90f),
             border = BorderStroke(1.2.dp, statusTrimColor),
             modifier = Modifier
                 .align(Alignment.BottomStart)
@@ -580,7 +1101,7 @@ fun ModernWorkAvatarPortrait(
 /**
  * Универсальный компонент аватара сотрудника с поддержкой:
  * 1) Собственного фото из галереи (через Photo Picker)
- * 2) 24 живых современных производственных образов с визуализацией статуса
+ * 2) 24 живых фэнтези и аниме производственных образов с визуализацией статуса
  * 3) Бейджа уровня прямо на аватаре (в правом нижнем углу)
  */
 @Composable
@@ -692,8 +1213,8 @@ fun EmployeeAvatarWithLevelBadge(
 }
 
 /**
- * Диалог выбора аватара: загрузка собственного фото через системный Photo Picker (без разрешений)
- * или выбор одного из 24 живых производственных образов участка.
+ * Диалог выбора и покупки аватара за валюту (💎 Энерго-кристаллы), выпадающую за выполнение задач
+ * в зависимости от их сложности, либо загрузки собственного фото через системный Photo Picker.
  */
 @Composable
 fun WorkAvatarPickerDialog(
@@ -712,6 +1233,8 @@ fun WorkAvatarPickerDialog(
     val userStatus = remember(employee.role, userLevel) {
         RpgProgressionEngine.resolveUserStatus(employee.role, userLevel)
     }
+    var showDropRatesHelp by remember { mutableStateOf(false) }
+    var feedbackNotice by remember { mutableStateOf<String?>(null) }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -729,28 +1252,117 @@ fun WorkAvatarPickerDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
         modifier = Modifier
-            .fillMaxWidth(0.94f)
-            .padding(vertical = 16.dp),
+            .fillMaxWidth(0.95f)
+            .padding(vertical = 12.dp),
         title = {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "Аватар и производственный образ",
+                    text = "Магазин и коллекция аватаров",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
-                Text(
-                    text = "Статус: ${userStatus.titleRu} (ур. $userLevel) • Загрузите своё фото или выберите один из 24 образов",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                // Плашка баланса кристаллов и кнопки шансов выпадения за задачи
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showDropRatesHelp = !showDropRatesHelp }
+                        .testTag("avatar_shop_currency_banner")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(text = "💎", fontSize = 18.sp)
+                                Column {
+                                    Text(
+                                        text = "Баланс: ${profile.avatarCoins} кристаллов",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                    Text(
+                                        text = "Статус: ${userStatus.titleRu} (ур. $userLevel)",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.8f)
+                            ) {
+                                Text(
+                                    text = if (showDropRatesHelp) "Скрыть шансы ▲" else "Шанс дропа ▼",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+
+                        AnimatedVisibility(visible = showDropRatesHelp) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 4.dp),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Text(
+                                    text = "Шанс получения валюты (💎) за выполнение заданий по сложности:",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                                TaskPriority.entries.forEach { prio ->
+                                    val chance = PriorityXpRule.defaultCoinDropChance(prio)
+                                    val minC = PriorityXpRule.defaultMinCoins(prio)
+                                    val maxC = PriorityXpRule.defaultMaxCoins(prio)
+                                    Text(
+                                        text = "• ${prio.titleRu}: шанс $chance% → +$minC..$maxC 💎 (+бонус за фото и срок)",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                feedbackNotice?.let { msg ->
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = msg,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+                }
             }
         },
         text = {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 500.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                    .heightIn(max = 510.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 // Кнопки загрузки своего фото и сброса к образу
                 Row(
@@ -791,7 +1403,7 @@ fun WorkAvatarPickerDialog(
                     }
                 }
 
-                // Список 24 живых производственных аватаров (без избыточных фильтров, с полными названиями)
+                // Список 24 фэнтези и аниме производственных аватаров
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -800,6 +1412,10 @@ fun WorkAvatarPickerDialog(
                 ) {
                     items(RpgProgressionEngine.workAvatarCatalog, key = { it.id }) { preset ->
                         val isSelected = profile.customAvatarUri.isBlank() && currentPreset.id == preset.id
+                        val isUnlocked = RpgProgressionEngine.isAvatarUnlocked(employee, profile, preset.id)
+                        val canAfford = profile.avatarCoins >= preset.priceCoins
+                        val rarityColor = Color(preset.rarity.hexColor)
+
                         Surface(
                             shape = RoundedCornerShape(14.dp),
                             color = if (isSelected) {
@@ -809,14 +1425,25 @@ fun WorkAvatarPickerDialog(
                             },
                             border = BorderStroke(
                                 width = if (isSelected) 2.dp else 1.dp,
-                                color = if (isSelected) Color(preset.accentHex) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                                color = when {
+                                    isSelected -> Color(preset.accentHex)
+                                    isUnlocked -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+                                    else -> rarityColor.copy(alpha = 0.45f)
+                                }
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(14.dp))
                                 .clickable {
-                                    onSelectAvatar(preset.id, "")
-                                    onDismiss()
+                                    if (isUnlocked || canAfford) {
+                                        feedbackNotice = null
+                                        onSelectAvatar(preset.id, "")
+                                        onDismiss()
+                                    } else {
+                                        val deficit = (preset.priceCoins - profile.avatarCoins).coerceAtLeast(1)
+                                        feedbackNotice =
+                                            "Не хватает $deficit 💎 для покупки «${preset.titleRu}» (цена: ${preset.priceCoins} 💎). Выполняйте задания для дропа валюты!"
+                                    }
                                 }
                                 .testTag("avatar_preset_item_${preset.id}")
                         ) {
@@ -828,8 +1455,8 @@ fun WorkAvatarPickerDialog(
                                 Surface(
                                     shape = CircleShape,
                                     color = Color(preset.bgHex),
-                                    border = BorderStroke(2.dp, Color(preset.accentHex)),
-                                    modifier = Modifier.size(56.dp)
+                                    border = BorderStroke(2.2.dp, Color(preset.accentHex)),
+                                    modifier = Modifier.size(62.dp)
                                 ) {
                                     ModernWorkAvatarPortrait(
                                         preset = preset,
@@ -844,6 +1471,33 @@ fun WorkAvatarPickerDialog(
                                     modifier = Modifier.weight(1f),
                                     verticalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
+                                    // Плашка стиля (Аниме / Фэнтези) и редкости на отдельной строке, чтобы не сжимать название
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = Color(preset.accentHex).copy(alpha = 0.16f)
+                                        ) {
+                                            Text(
+                                                text = preset.visualStyle.badgeRu,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = Color(preset.accentHex),
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                        if (preset.priceCoins > 0) {
+                                            Text(
+                                                text = preset.rarity.titleRu,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = rarityColor
+                                            )
+                                        }
+                                    }
+                                    // Полное название аватара без обрезки
                                     Text(
                                         text = preset.titleRu,
                                         style = MaterialTheme.typography.titleSmall,
@@ -856,13 +1510,75 @@ fun WorkAvatarPickerDialog(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
-                                if (isSelected) {
-                                    Icon(
-                                        imageVector = Icons.Default.CheckCircle,
-                                        contentDescription = "Выбрано",
-                                        tint = Color(preset.accentHex),
-                                        modifier = Modifier.size(22.dp)
-                                    )
+
+                                // Статус справа: Надето / Открыто / Купить за кристаллы
+                                when {
+                                    isSelected -> {
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.CheckCircle,
+                                                contentDescription = "Выбрано",
+                                                tint = Color(preset.accentHex),
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                            Text(
+                                                text = "Надето",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color(preset.accentHex)
+                                            )
+                                        }
+                                    }
+
+                                    isUnlocked -> {
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = MaterialTheme.colorScheme.secondaryContainer
+                                        ) {
+                                            Text(
+                                                text = "Выбрать",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                            )
+                                        }
+                                    }
+
+                                    else -> {
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = if (canAfford) {
+                                                Color(preset.accentHex)
+                                            } else {
+                                                MaterialTheme.colorScheme.surfaceVariant
+                                            },
+                                            border = BorderStroke(
+                                                1.dp,
+                                                if (canAfford) Color(preset.accentHex) else MaterialTheme.colorScheme.outlineVariant
+                                            )
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                                horizontalAlignment = Alignment.CenterHorizontally
+                                            ) {
+                                                Text(
+                                                    text = "💎 ${preset.priceCoins}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    color = if (canAfford) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                                Text(
+                                                    text = if (canAfford) "Купить" else "Закрыто",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = if (canAfford) Color.White.copy(alpha = 0.92f) else MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1388,7 +2104,7 @@ private fun RpgHeroSummaryCard(
                         modifier = Modifier.testTag("rpg_hero_single_line_position")
                     )
 
-                    // Образ аватара / экипированный титул + кнопка детального профиля
+                    // Образ аватара / экипированный титул + баланс кристаллов и магазин аватарок
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -1402,16 +2118,21 @@ private fun RpgHeroSummaryCard(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false)
                         )
-                        if (isSelf) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = Color(0xFFF59E0B).copy(alpha = 0.16f),
+                            border = BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.45f)),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable(enabled = isSelf) { onOpenAvatarPicker() }
+                                .testTag("rpg_hero_coins_badge")
+                        ) {
                             Text(
-                                text = "• Изменить образ",
+                                text = if (isSelf) "💎 ${profile.avatarCoins} • Образы ›" else "💎 ${profile.avatarCoins}",
                                 style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .clickable { onOpenAvatarPicker() }
-                                    .padding(horizontal = 4.dp, vertical = 2.dp)
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color(0xFFD97706),
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                             )
                         }
                     }

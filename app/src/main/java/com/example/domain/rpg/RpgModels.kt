@@ -9,6 +9,7 @@ enum class XpTransactionType(val code: String, val titleRu: String) {
     SUPERVISOR_APPROVAL("SUPERVISOR_APPROVAL", "Подтверждение приёмки"),
     QUEST_REWARD("QUEST_REWARD", "Награда за квест"),
     ACHIEVEMENT_BONUS("ACHIEVEMENT_BONUS", "Бонус достижения"),
+    AVATAR_PURCHASE("AVATAR_PURCHASE", "Покупка аватара"),
     REJECTION_PENALTY("REJECTION_PENALTY", "Штраф за возврат"),
     OVERDUE_PENALTY("OVERDUE_PENALTY", "Штраф за просрочку"),
     ROLLBACK_CANCELLATION("ROLLBACK_CANCELLATION", "Откат при отмене задачи"),
@@ -32,6 +33,7 @@ data class XpTransaction(
     val type: XpTransactionType,
     val xpDelta: Int,
     val reputationDelta: Int = 0,
+    val coinsDelta: Int = 0,
     val priorityAtCompletion: TaskPriority? = null,
     val appliedMultipliersSummary: String = "",
     val reason: String = "",
@@ -45,8 +47,37 @@ data class XpTransaction(
 data class PriorityXpRule(
     val priority: TaskPriority,
     val baseXp: Int,
-    val approvalBonusXp: Int
-)
+    val approvalBonusXp: Int,
+    val coinDropChancePercent: Int = defaultCoinDropChance(priority),
+    val minCoinsReward: Int = defaultMinCoins(priority),
+    val maxCoinsReward: Int = defaultMaxCoins(priority)
+) {
+    companion object {
+        fun defaultCoinDropChance(priority: TaskPriority): Int = when (priority) {
+            TaskPriority.LOW -> 35
+            TaskPriority.MEDIUM -> 55
+            TaskPriority.HIGH -> 75
+            TaskPriority.CRITICAL -> 90
+            TaskPriority.EMERGENCY -> 100
+        }
+
+        fun defaultMinCoins(priority: TaskPriority): Int = when (priority) {
+            TaskPriority.LOW -> 15
+            TaskPriority.MEDIUM -> 30
+            TaskPriority.HIGH -> 55
+            TaskPriority.CRITICAL -> 90
+            TaskPriority.EMERGENCY -> 140
+        }
+
+        fun defaultMaxCoins(priority: TaskPriority): Int = when (priority) {
+            TaskPriority.LOW -> 25
+            TaskPriority.MEDIUM -> 45
+            TaskPriority.HIGH -> 80
+            TaskPriority.CRITICAL -> 130
+            TaskPriority.EMERGENCY -> 200
+        }
+    }
+}
 
 data class GamificationConfig(
     val priorityRules: Map<TaskPriority, PriorityXpRule> = defaultPriorityRules(),
@@ -81,11 +112,11 @@ data class GamificationConfig(
 
     companion object {
         fun defaultPriorityRules(): Map<TaskPriority, PriorityXpRule> = mapOf(
-            TaskPriority.LOW to PriorityXpRule(TaskPriority.LOW, baseXp = 5, approvalBonusXp = 2),
-            TaskPriority.MEDIUM to PriorityXpRule(TaskPriority.MEDIUM, baseXp = 10, approvalBonusXp = 5),
-            TaskPriority.HIGH to PriorityXpRule(TaskPriority.HIGH, baseXp = 20, approvalBonusXp = 10),
-            TaskPriority.CRITICAL to PriorityXpRule(TaskPriority.CRITICAL, baseXp = 35, approvalBonusXp = 15),
-            TaskPriority.EMERGENCY to PriorityXpRule(TaskPriority.EMERGENCY, baseXp = 50, approvalBonusXp = 20)
+            TaskPriority.LOW to PriorityXpRule(TaskPriority.LOW, baseXp = 5, approvalBonusXp = 2, coinDropChancePercent = 35, minCoinsReward = 15, maxCoinsReward = 25),
+            TaskPriority.MEDIUM to PriorityXpRule(TaskPriority.MEDIUM, baseXp = 10, approvalBonusXp = 5, coinDropChancePercent = 55, minCoinsReward = 30, maxCoinsReward = 45),
+            TaskPriority.HIGH to PriorityXpRule(TaskPriority.HIGH, baseXp = 20, approvalBonusXp = 10, coinDropChancePercent = 75, minCoinsReward = 55, maxCoinsReward = 80),
+            TaskPriority.CRITICAL to PriorityXpRule(TaskPriority.CRITICAL, baseXp = 35, approvalBonusXp = 15, coinDropChancePercent = 90, minCoinsReward = 90, maxCoinsReward = 130),
+            TaskPriority.EMERGENCY to PriorityXpRule(TaskPriority.EMERGENCY, baseXp = 50, approvalBonusXp = 20, coinDropChancePercent = 100, minCoinsReward = 140, maxCoinsReward = 200)
         )
     }
 }
@@ -407,6 +438,33 @@ data class PrestigeState(
     val activatedAtMillis: Long? = null
 )
 
+enum class AvatarVisualStyle(val code: String, val badgeRu: String) {
+    ANIME_MAGE("ANIME_MAGE", "Аниме • Техномаг"),
+    FANTASY_SHAMAN("FANTASY_SHAMAN", "Фэнтези • Шаман"),
+    ANIME_RANGER("ANIME_RANGER", "Аниме • Укротитель"),
+    ANIME_SAMURAI("ANIME_SAMURAI", "Аниме • Самурай молний"),
+    FANTASY_BERSERKER("FANTASY_BERSERKER", "Фэнтези • Кузнец пламени"),
+    ANIME_ALCHEMIST("ANIME_ALCHEMIST", "Аниме • Охотник-алхимик"),
+    ANIME_SHINOBI("ANIME_SHINOBI", "Аниме • Кибер-шиноби"),
+    FANTASY_PALADIN("FANTASY_PALADIN", "Фэнтези • Рунный паладин"),
+    ANIME_INQUISITOR("ANIME_INQUISITOR", "Аниме • Грозовой магистр"),
+    ANIME_SOVEREIGN("ANIME_SOVEREIGN", "Аниме • Лорд-стратег"),
+    FANTASY_KNIGHT("FANTASY_KNIGHT", "Фэнтези • Рыцарь ордена"),
+    FANTASY_WARLOCK("FANTASY_WARLOCK", "Фэнтези • Хранитель артефактов"),
+    FANTASY_ARCHMAGE("FANTASY_ARCHMAGE", "Фэнтези • Архимаг эфира"),
+    FANTASY_BOGATYR("FANTASY_BOGATYR", "Фэнтези • Титан-богатырь"),
+    ANIME_SNIPER("ANIME_SNIPER", "Аниме • Неоновый снайпер"),
+    ANIME_PROFESSOR("ANIME_PROFESSOR", "Стимпанк • Профессор"),
+    FANTASY_BARON("FANTASY_BARON", "Фэнтези • Высший барон"),
+    ANIME_DEMON_LORD("ANIME_DEMON_LORD", "Аниме • Повелитель ночи"),
+    ANIME_MECHA("ANIME_MECHA", "Аниме • Меха-пилот"),
+    FANTASY_VALKYRIE("FANTASY_VALKYRIE", "Фэнтези • Небесный ястреб"),
+    FANTASY_ORACLE("FANTASY_ORACLE", "Фэнтези • Хроно-оракул"),
+    ANIME_PHANTOM("ANIME_PHANTOM", "Аниме • Призрачный жнец"),
+    ANIME_OVERLORD("ANIME_OVERLORD", "Аниме • Плазменный титан"),
+    ANIME_FENRIR("ANIME_FENRIR", "Аниме • Северный волк")
+}
+
 data class WorkAvatarPreset(
     val id: String,
     val titleRu: String,
@@ -414,7 +472,10 @@ data class WorkAvatarPreset(
     val emojiSymbol: String,
     val bgHex: Long,
     val accentHex: Long,
-    val serviceTag: String
+    val serviceTag: String,
+    val visualStyle: AvatarVisualStyle = AvatarVisualStyle.ANIME_MAGE,
+    val rarity: AchievementRarity = AchievementRarity.COMMON,
+    val priceCoins: Int = 0
 )
 
 data class EmployeeRpgProfile(
@@ -434,7 +495,9 @@ data class EmployeeRpgProfile(
     val seasonSkillResetDoneForSeasonId: String = "",
     val lastEvaluatedEpochDay: Long = 0L,
     val avatarPresetId: String = "",
-    val customAvatarUri: String = ""
+    val customAvatarUri: String = "",
+    val avatarCoins: Int = 120,
+    val unlockedAvatarIds: List<String> = emptyList()
 )
 
 data class RpgWorkspaceState(
@@ -460,6 +523,7 @@ data class RpgWorkspaceState(
         if (candidates.isEmpty()) return EmployeeRpgProfile(employeeId = canonicalId.ifBlank { employee.id })
         val best = candidates.maxByOrNull {
             it.totalXp + it.skillPointsSpent * 100 + it.achievements.size * 50 + it.questProgress.size * 10 +
+                it.unlockedAvatarIds.size * 25 +
                 (if (it.customAvatarUri.isNotBlank() || it.avatarPresetId.isNotBlank()) 5 else 0)
         }!!
         val resolvedPreset = best.avatarPresetId.ifBlank {
@@ -468,10 +532,14 @@ data class RpgWorkspaceState(
         val resolvedCustomUri = best.customAvatarUri.ifBlank {
             candidates.firstOrNull { it.customAvatarUri.isNotBlank() }?.customAvatarUri.orEmpty()
         }
+        val mergedUnlockedAvatars = candidates.flatMap { it.unlockedAvatarIds }.distinct()
+        val bestCoins = candidates.maxOfOrNull { it.avatarCoins } ?: best.avatarCoins
         return best.copy(
             employeeId = canonicalId.ifBlank { employee.id },
             avatarPresetId = resolvedPreset,
-            customAvatarUri = resolvedCustomUri
+            customAvatarUri = resolvedCustomUri,
+            avatarCoins = bestCoins,
+            unlockedAvatarIds = mergedUnlockedAvatars
         )
     }
 
@@ -485,6 +553,7 @@ data class RpgWorkspaceState(
         if (candidates.isEmpty()) return EmployeeRpgProfile(employeeId = canonicalId.ifBlank { rawId })
         val best = candidates.maxByOrNull {
             it.totalXp + it.skillPointsSpent * 100 + it.achievements.size * 50 + it.questProgress.size * 10 +
+                it.unlockedAvatarIds.size * 25 +
                 (if (it.customAvatarUri.isNotBlank() || it.avatarPresetId.isNotBlank()) 5 else 0)
         }!!
         val resolvedPreset = best.avatarPresetId.ifBlank {
@@ -493,10 +562,14 @@ data class RpgWorkspaceState(
         val resolvedCustomUri = best.customAvatarUri.ifBlank {
             candidates.firstOrNull { it.customAvatarUri.isNotBlank() }?.customAvatarUri.orEmpty()
         }
+        val mergedUnlockedAvatars = candidates.flatMap { it.unlockedAvatarIds }.distinct()
+        val bestCoins = candidates.maxOfOrNull { it.avatarCoins } ?: best.avatarCoins
         return best.copy(
             employeeId = canonicalId.ifBlank { rawId },
             avatarPresetId = resolvedPreset,
-            customAvatarUri = resolvedCustomUri
+            customAvatarUri = resolvedCustomUri,
+            avatarCoins = bestCoins,
+            unlockedAvatarIds = mergedUnlockedAvatars
         )
     }
 }

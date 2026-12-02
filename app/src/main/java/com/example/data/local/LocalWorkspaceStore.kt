@@ -504,6 +504,8 @@ object LocalWorkspaceStore {
                     put("lastEvaluatedEpochDay", p.lastEvaluatedEpochDay)
                     put("avatarPresetId", p.avatarPresetId)
                     put("customAvatarUri", p.customAvatarUri)
+                    put("avatarCoins", p.avatarCoins)
+                    put("unlockedAvatarIds", JSONArray(p.unlockedAvatarIds))
                     put("skills", JSONArray().apply {
                         p.skills.forEach { sk ->
                             put(JSONObject().apply {
@@ -581,6 +583,7 @@ object LocalWorkspaceStore {
                     put("type", tx.type.code)
                     put("xpDelta", tx.xpDelta)
                     put("reputationDelta", tx.reputationDelta)
+                    put("coinsDelta", tx.coinsDelta)
                     put("priorityAtCompletion", tx.priorityAtCompletion?.code ?: "")
                     put("appliedMultipliersSummary", tx.appliedMultipliersSummary)
                     put("reason", tx.reason)
@@ -616,7 +619,10 @@ object LocalWorkspaceStore {
                         defaultRules[p] = com.example.domain.rpg.PriorityXpRule(
                             priority = p,
                             baseXp = r.optInt("baseXp", defaultRules[p]?.baseXp ?: 10),
-                            approvalBonusXp = r.optInt("approvalBonusXp", defaultRules[p]?.approvalBonusXp ?: 5)
+                            approvalBonusXp = r.optInt("approvalBonusXp", defaultRules[p]?.approvalBonusXp ?: 5),
+                            coinDropChancePercent = r.optInt("coinDropChancePercent", defaultRules[p]?.coinDropChancePercent ?: 50),
+                            minCoinsReward = r.optInt("minCoinsReward", defaultRules[p]?.minCoinsReward ?: 20),
+                            maxCoinsReward = r.optInt("maxCoinsReward", defaultRules[p]?.maxCoinsReward ?: 40)
                         )
                     }
                 }
@@ -763,7 +769,9 @@ object LocalWorkspaceStore {
                         seasonSkillResetDoneForSeasonId = po.optString("seasonSkillResetDoneForSeasonId", ""),
                         lastEvaluatedEpochDay = po.optLong("lastEvaluatedEpochDay", 0L),
                         avatarPresetId = po.optString("avatarPresetId", ""),
-                        customAvatarUri = po.optString("customAvatarUri", "")
+                        customAvatarUri = po.optString("customAvatarUri", ""),
+                        avatarCoins = po.optInt("avatarCoins", 120),
+                        unlockedAvatarIds = jsonArrayToList(po.optJSONArray("unlockedAvatarIds"))
                     )
                 }
             }
@@ -783,6 +791,7 @@ object LocalWorkspaceStore {
                                 type = com.example.domain.rpg.XpTransactionType.fromCode(to.optString("type")),
                                 xpDelta = to.optInt("xpDelta", 0),
                                 reputationDelta = to.optInt("reputationDelta", 0),
+                                coinsDelta = to.optInt("coinsDelta", 0),
                                 priorityAtCompletion = prioCode.takeIf { it.isNotBlank() }?.let {
                                     com.example.data.model.TaskPriority.fromCode(it)
                                 },
@@ -819,8 +828,8 @@ object LocalWorkspaceStore {
         a: com.example.domain.rpg.EmployeeRpgProfile,
         b: com.example.domain.rpg.EmployeeRpgProfile
     ): com.example.domain.rpg.EmployeeRpgProfile {
-        val scoreA = a.prestige.prestigeLevel * 50000 + a.totalXp + a.skillPointsSpent * 100 + a.achievements.size * 50 + a.questProgress.size * 10
-        val scoreB = b.prestige.prestigeLevel * 50000 + b.totalXp + b.skillPointsSpent * 100 + b.achievements.size * 50 + b.questProgress.size * 10
+        val scoreA = a.prestige.prestigeLevel * 50000 + a.totalXp + a.skillPointsSpent * 100 + a.achievements.size * 50 + a.questProgress.size * 10 + a.unlockedAvatarIds.size * 25
+        val scoreB = b.prestige.prestigeLevel * 50000 + b.totalXp + b.skillPointsSpent * 100 + b.achievements.size * 50 + b.questProgress.size * 10 + b.unlockedAvatarIds.size * 25
         val primary = if (scoreA >= scoreB) a else b
         val secondary = if (scoreA >= scoreB) b else a
 
@@ -880,7 +889,9 @@ object LocalWorkspaceStore {
             reputation = primary.reputation.copy(history = mergedRepHistory),
             streak = mergedStreak,
             avatarPresetId = primary.avatarPresetId.ifBlank { secondary.avatarPresetId },
-            customAvatarUri = primary.customAvatarUri.ifBlank { secondary.customAvatarUri }
+            customAvatarUri = primary.customAvatarUri.ifBlank { secondary.customAvatarUri },
+            avatarCoins = maxOf(primary.avatarCoins, secondary.avatarCoins),
+            unlockedAvatarIds = (primary.unlockedAvatarIds + secondary.unlockedAvatarIds).distinct()
         )
     }
 

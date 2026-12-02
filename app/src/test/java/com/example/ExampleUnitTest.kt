@@ -2432,6 +2432,65 @@ class ExampleUnitTest {
         val restoredProfile = mergedState.profileForEmployee(itrSameSite)
         assertEquals("av_metran_tamer", restoredProfile.avatarPresetId)
         assertEquals("/data/user/0/com.example/files/avatars/avatar_plitkin.jpg", restoredProfile.customAvatarUri)
+
+        // 5. Verify all 24 avatars have distinct Anime/Fantasy visual styles and tiered shop prices
+        val distinctStyles = RpgProgressionEngine.workAvatarCatalog.map { it.visualStyle }.toSet()
+        assertEquals(24, distinctStyles.size)
+        val freeStarters = RpgProgressionEngine.workAvatarCatalog.filter { it.priceCoins == 0 }
+        assertEquals(4, freeStarters.size)
+
+        // 6. Verify task difficulty coin drop chance and avatar shop purchase flow
+        val (emergencyCoins, emergencyChancePct) = RpgProgressionEngine.rollTaskCoinDrop(
+            priority = TaskPriority.EMERGENCY,
+            config = config,
+            isOnTime = true,
+            isEarly = false,
+            hasCleanPhoto = true,
+            firstTry = true,
+            taskSeed = "task_emerg_coin_1"
+        )
+        assertEquals(100, emergencyChancePct)
+        assertTrue(emergencyCoins in 140..200)
+
+        // Purchasing a locked avatar deducts crystals and unlocks it; insufficient crystals prevents purchase
+        val lockedEpicPreset = RpgProgressionEngine.workAvatarCatalog.first { it.id == "av_plc_shaman" }
+        assertEquals(220, lockedEpicPreset.priceCoins)
+
+        val poorProfile = level3PlusState.profileForEmployee(workerSameSite).copy(
+            avatarCoins = 50,
+            unlockedAvatarIds = emptyList()
+        )
+        val poorState = level3PlusState.copy(
+            profiles = level3PlusState.profiles + (workerSameSite.id to poorProfile)
+        )
+        val failedPurchase = RpgProgressionEngine.purchaseOrSelectAvatar(
+            state = poorState,
+            employee = workerSameSite,
+            avatarPresetId = lockedEpicPreset.id,
+            customAvatarUri = ""
+        )
+        assertTrue(failedPurchase.isFailure)
+        assertFalse(RpgProgressionEngine.isAvatarUnlocked(workerSameSite, poorState.profileForEmployee(workerSameSite), lockedEpicPreset.id))
+
+        val richProfile = level3PlusState.profileForEmployee(workerSameSite).copy(
+            avatarCoins = 300,
+            unlockedAvatarIds = emptyList()
+        )
+        val richState = level3PlusState.copy(
+            profiles = level3PlusState.profiles + (workerSameSite.id to richProfile)
+        )
+        val successPurchase = RpgProgressionEngine.purchaseOrSelectAvatar(
+            state = richState,
+            employee = workerSameSite,
+            avatarPresetId = lockedEpicPreset.id,
+            customAvatarUri = ""
+        )
+        assertTrue(successPurchase.isSuccess)
+        val (updatedRichState, _) = successPurchase.getOrThrow()
+        val afterPurchaseProfile = updatedRichState.profileForEmployee(workerSameSite)
+        assertTrue(RpgProgressionEngine.isAvatarUnlocked(workerSameSite, afterPurchaseProfile, lockedEpicPreset.id))
+        assertEquals(lockedEpicPreset.id, afterPurchaseProfile.avatarPresetId)
+        assertEquals(80, afterPurchaseProfile.avatarCoins)
     }
 }
 

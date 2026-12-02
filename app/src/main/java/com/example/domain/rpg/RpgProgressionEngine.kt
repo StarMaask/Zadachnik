@@ -12,7 +12,8 @@ data class RpgOperationResult(
     val bannerNote: String = "",
     val unlockedAchievementIds: List<String> = emptyList(),
     val completedQuestIds: List<String> = emptyList(),
-    val leveledUpTo: Int? = null
+    val leveledUpTo: Int? = null,
+    val coinsEarnedTotal: Int = 0
 )
 
 object RpgProgressionEngine {
@@ -947,8 +948,55 @@ object RpgProgressionEngine {
     fun canAdjustProgression(actor: CorporateEmployee): Boolean = actor.role.isAdminOrHead
 
     /**
-     * Начисление XP за завершение/подтверждение задачи с защитой идемпотентности (taskId + type)
-     * и фиксацией приоритета на момент выполнения.
+     * Вычисляет шанс выпадения валюты (💎 Энерго-кристаллов) в зависимости от сложности (приоритета) задачи
+     * и разыгрывает награду.
+     * Возвращает пару: (выпавшее количество кристаллов, итоговый шанс в %).
+     */
+    fun rollTaskCoinDrop(
+        priority: TaskPriority,
+        config: GamificationConfig,
+        isOnTime: Boolean = true,
+        isEarly: Boolean = false,
+        hasCleanPhoto: Boolean = false,
+        firstTry: Boolean = true,
+        deterministicRollPercent: Int? = null,
+        taskSeed: String = ""
+    ): Pair<Int, Int> {
+        val rule = config.ruleFor(priority)
+        var chance = rule.coinDropChancePercent
+        if (isEarly) {
+            chance += 10
+        } else if (isOnTime) {
+            chance += 5
+        }
+        if (hasCleanPhoto && firstTry) {
+            chance += 8
+        }
+        val effectiveChance = chance.coerceIn(10, 100)
+        val roll = deterministicRollPercent ?: if (taskSeed.isNotBlank()) {
+            ((taskSeed.hashCode() and 0x7FFFFFFF) % 100) + 1
+        } else {
+            (1..100).random()
+        }
+        if (roll > effectiveChance) {
+            return 0 to effectiveChance
+        }
+        val minC = rule.minCoinsReward.coerceAtLeast(5)
+        val maxC = rule.maxCoinsReward.coerceAtLeast(minC)
+        val amount = if (taskSeed.isNotBlank() && deterministicRollPercent == null) {
+            val span = (maxC - minC + 1).coerceAtLeast(1)
+            minC + (((taskSeed.reversed().hashCode() and 0x7FFFFFFF) % span))
+        } else if (deterministicRollPercent != null) {
+            (minC + maxC) / 2
+        } else {
+            (minC..maxC).random()
+        }
+        return amount to effectiveChance
+    }
+
+    /**
+     * Начисление XP и шанс получения валюты (💎 кристаллов) за завершение/подтверждение задачи
+     * с защитой идемпотентности (taskId + type) и фиксацией приоритета на момент выполнения.
      */
     fun recordTaskCompletionOrApproval(
         state: RpgWorkspaceState,
@@ -972,6 +1020,7 @@ object RpgProgressionEngine {
         val allUnlocked = mutableListOf<String>()
         val allQuests = mutableListOf<String>()
         var latestLevelUp: Int? = null
+        var totalCoinsDropped = 0
         val notes = mutableListOf<String>()
 
         assignees.forEach { emp ->
@@ -996,6 +1045,17 @@ object RpgProgressionEngine {
                     isMultiAssignee = isMulti,
                     includeApprovalBonus = isApprovalStep || !task.requiresApproval
                 )
+
+                val (coinsEarned, dropChancePct) = rollTaskCoinDrop(
+                    priority = effectivePriority,
+                    config = working.config,
+                    isOnTime = !isOverdue,
+                    isEarly = isEarly,
+                    hasCleanPhoto = hasPhoto,
+                    firstTry = firstTry,
+                    taskSeed = "${task.id}_${emp.id}_${txType.code}_$nowMillis"
+                )
+                totalCoinsDropped += coinsEarned
 
                 val repDelta = when {
                     wasRejected -> 1
@@ -1027,6 +1087,11 @@ object RpgProgressionEngine {
                 } else {
                     " • Профиль задачи: ${workNaturesSummary.ifBlank { "АСУТП" }}"
                 }
+                val coinSummaryNote = if (coinsEarned > 0) {
+                    " • Дроп валюты: +$coinsEarned 💎 (шанс $dropChancePct%)"
+                } else {
+                    ""
+                }
 
                 val tx = XpTransaction(
                     id = "xp_${nowMillis}_${emp.id.take(6)}_${(100..999).random()}",
@@ -1037,8 +1102,9 @@ object RpgProgressionEngine {
                     type = txType,
                     xpDelta = xpEarned,
                     reputationDelta = repDelta,
+                    coinsDelta = coinsEarned,
                     priorityAtCompletion = effectivePriority,
-                    appliedMultipliersSummary = "$multSummary$autoSkillNote",
+                    appliedMultipliersSummary = "$multSummary$autoSkillNote$coinSummaryNote",
                     reason = "${txType.titleRu}: ${task.title}",
                     actorId = supervisor?.id ?: emp.id,
                     actorName = supervisor?.shortName ?: emp.shortName,
@@ -1087,7 +1153,8 @@ object RpgProgressionEngine {
                     latestLevelUp = newLevel
                 }
                 val skillBannerPart = if (autoAdvancedLabels.isNotEmpty()) " [Навык: ${autoAdvancedLabels.first()}]" else ""
-                notes.add("${emp.shortName}: +$xpEarned XP$skillBannerPart")
+                val coinBannerPart = if (coinsEarned > 0) " • +$coinsEarned 💎" else ""
+                notes.add("${emp.shortName}: +$xpEarned XP$coinBannerPart$skillBannerPart")
             }
         }
 
@@ -1100,6 +1167,17 @@ object RpgProgressionEngine {
                 val oldSupLevel = resolveUserLevel(supProfile.totalXp, working.config).level
                 val reviewXp = (5 + effectivePriority.weight * 2 +
                     (supProfile.skills.firstOrNull { it.skillId == "sk_lead_review" }?.level ?: 0) * 2)
+                val (supCoins, _) = rollTaskCoinDrop(
+                    priority = effectivePriority,
+                    config = working.config,
+                    isOnTime = !isOverdue,
+                    isEarly = isEarly,
+                    hasCleanPhoto = hasPhoto,
+                    firstTry = firstTry,
+                    taskSeed = "${task.id}_sup_${supervisor.id}_$nowMillis"
+                )
+                val scaledSupCoins = (supCoins / 2).coerceAtLeast(if (supCoins > 0) 10 else 0)
+                totalCoinsDropped += scaledSupCoins
                 val supTx = XpTransaction(
                     id = "xp_${nowMillis}_sup_${(100..999).random()}",
                     employeeId = supervisor.id,
@@ -1109,8 +1187,10 @@ object RpgProgressionEngine {
                     type = XpTransactionType.SUPERVISOR_APPROVAL,
                     xpDelta = reviewXp,
                     reputationDelta = 1,
+                    coinsDelta = scaledSupCoins,
                     priorityAtCompletion = effectivePriority,
-                    appliedMultipliersSummary = "Приёмка работы ($effectivePriority)",
+                    appliedMultipliersSummary = "Приёмка работы ($effectivePriority)" +
+                        if (scaledSupCoins > 0) " • +$scaledSupCoins 💎" else "",
                     reason = "Контроль и подтверждение: ${task.title}",
                     actorId = supervisor.id,
                     actorName = supervisor.shortName,
@@ -1148,7 +1228,8 @@ object RpgProgressionEngine {
             bannerNote = if (notes.isNotEmpty()) notes.joinToString(", ") else "",
             unlockedAchievementIds = allUnlocked.distinct(),
             completedQuestIds = allQuests.distinct(),
-            leveledUpTo = latestLevelUp
+            leveledUpTo = latestLevelUp,
+            coinsEarnedTotal = totalCoinsDropped
         )
     }
 
@@ -1256,6 +1337,7 @@ object RpgProgressionEngine {
                 type = rollbackType,
                 xpDelta = -origTx.xpDelta,
                 reputationDelta = -origTx.reputationDelta,
+                coinsDelta = -origTx.coinsDelta,
                 priorityAtCompletion = origTx.priorityAtCompletion,
                 appliedMultipliersSummary = "Откат #${origTx.id.takeLast(6)}",
                 reason = reason,
@@ -1568,7 +1650,10 @@ object RpgProgressionEngine {
             emojiSymbol = "🌀",
             bgHex = 0xFF1E3A8A,
             accentHex = 0xFF3B82F6,
-            serviceTag = "УЭСАиТМ"
+            serviceTag = "УЭСАиТМ",
+            visualStyle = AvatarVisualStyle.ANIME_MAGE,
+            rarity = AchievementRarity.COMMON,
+            priceCoins = 0
         ),
         WorkAvatarPreset(
             id = "av_plc_shaman",
@@ -1577,7 +1662,10 @@ object RpgProgressionEngine {
             emojiSymbol = "🥁",
             bgHex = 0xFF3B0764,
             accentHex = 0xFFA855F7,
-            serviceTag = "АСУТП"
+            serviceTag = "АСУТП",
+            visualStyle = AvatarVisualStyle.FANTASY_SHAMAN,
+            rarity = AchievementRarity.EPIC,
+            priceCoins = 220
         ),
         WorkAvatarPreset(
             id = "av_metran_tamer",
@@ -1586,7 +1674,10 @@ object RpgProgressionEngine {
             emojiSymbol = "📟",
             bgHex = 0xFF064E3B,
             accentHex = 0xFF10B981,
-            serviceTag = "КИПиА"
+            serviceTag = "КИПиА",
+            visualStyle = AvatarVisualStyle.ANIME_RANGER,
+            rarity = AchievementRarity.RARE,
+            priceCoins = 120
         ),
         WorkAvatarPreset(
             id = "av_wago_guru",
@@ -1595,7 +1686,10 @@ object RpgProgressionEngine {
             emojiSymbol = "⚡",
             bgHex = 0xFF7C2D12,
             accentHex = 0xFFF97316,
-            serviceTag = "УЭСАиТМ"
+            serviceTag = "УЭСАиТМ",
+            visualStyle = AvatarVisualStyle.ANIME_SAMURAI,
+            rarity = AchievementRarity.COMMON,
+            priceCoins = 0
         ),
         WorkAvatarPreset(
             id = "av_grinder_master",
@@ -1604,7 +1698,10 @@ object RpgProgressionEngine {
             emojiSymbol = "⚙️",
             bgHex = 0xFF7F1D1D,
             accentHex = 0xFFEF4444,
-            serviceTag = "ОГМ"
+            serviceTag = "ОГМ",
+            visualStyle = AvatarVisualStyle.FANTASY_BERSERKER,
+            rarity = AchievementRarity.COMMON,
+            priceCoins = 0
         ),
         WorkAvatarPreset(
             id = "av_compression_hunter",
@@ -1613,7 +1710,10 @@ object RpgProgressionEngine {
             emojiSymbol = "🪣",
             bgHex = 0xFF14532D,
             accentHex = 0xFF22C55E,
-            serviceTag = "ОГМ"
+            serviceTag = "ОГМ",
+            visualStyle = AvatarVisualStyle.ANIME_ALCHEMIST,
+            rarity = AchievementRarity.COMMON,
+            priceCoins = 60
         ),
         WorkAvatarPreset(
             id = "av_cable_ninja",
@@ -1622,7 +1722,10 @@ object RpgProgressionEngine {
             emojiSymbol = "🥷",
             bgHex = 0xFF0F172A,
             accentHex = 0xFF38BDF8,
-            serviceTag = "УЭСАиТМ"
+            serviceTag = "УЭСАиТМ",
+            visualStyle = AvatarVisualStyle.ANIME_SHINOBI,
+            rarity = AchievementRarity.RARE,
+            priceCoins = 120
         ),
         WorkAvatarPreset(
             id = "av_valve_whisperer",
@@ -1631,7 +1734,10 @@ object RpgProgressionEngine {
             emojiSymbol = "🔧",
             bgHex = 0xFF1E293B,
             accentHex = 0xFF60A5FA,
-            serviceTag = "ОГМ"
+            serviceTag = "ОГМ",
+            visualStyle = AvatarVisualStyle.FANTASY_PALADIN,
+            rarity = AchievementRarity.COMMON,
+            priceCoins = 60
         ),
         WorkAvatarPreset(
             id = "av_spark_inspector",
@@ -1640,7 +1746,10 @@ object RpgProgressionEngine {
             emojiSymbol = "🌩️",
             bgHex = 0xFF713F12,
             accentHex = 0xFFEAB308,
-            serviceTag = "ОГЭ"
+            serviceTag = "ОГЭ",
+            visualStyle = AvatarVisualStyle.ANIME_INQUISITOR,
+            rarity = AchievementRarity.COMMON,
+            priceCoins = 60
         ),
         WorkAvatarPreset(
             id = "av_journal_lord",
@@ -1649,7 +1758,10 @@ object RpgProgressionEngine {
             emojiSymbol = "📋",
             bgHex = 0xFF1E3A8A,
             accentHex = 0xFF818CF8,
-            serviceTag = "ИТР"
+            serviceTag = "ИТР",
+            visualStyle = AvatarVisualStyle.ANIME_SOVEREIGN,
+            rarity = AchievementRarity.RARE,
+            priceCoins = 120
         ),
         WorkAvatarPreset(
             id = "av_multimeter_knight",
@@ -1658,7 +1770,10 @@ object RpgProgressionEngine {
             emojiSymbol = "🔌",
             bgHex = 0xFF134E4A,
             accentHex = 0xFF2DD4BF,
-            serviceTag = "КИПиА"
+            serviceTag = "КИПиА",
+            visualStyle = AvatarVisualStyle.FANTASY_KNIGHT,
+            rarity = AchievementRarity.COMMON,
+            priceCoins = 60
         ),
         WorkAvatarPreset(
             id = "av_zip_guardian",
@@ -1667,7 +1782,10 @@ object RpgProgressionEngine {
             emojiSymbol = "🧰",
             bgHex = 0xFF4C1D95,
             accentHex = 0xFFC084FC,
-            serviceTag = "ЗИП"
+            serviceTag = "ЗИП",
+            visualStyle = AvatarVisualStyle.FANTASY_WARLOCK,
+            rarity = AchievementRarity.RARE,
+            priceCoins = 120
         ),
         WorkAvatarPreset(
             id = "av_scheme_archmage",
@@ -1676,7 +1794,10 @@ object RpgProgressionEngine {
             emojiSymbol = "📐",
             bgHex = 0xFF164E63,
             accentHex = 0xFF22D3EE,
-            serviceTag = "ОГЭ"
+            serviceTag = "ОГЭ",
+            visualStyle = AvatarVisualStyle.FANTASY_ARCHMAGE,
+            rarity = AchievementRarity.EPIC,
+            priceCoins = 220
         ),
         WorkAvatarPreset(
             id = "av_flange_bogatyr",
@@ -1685,7 +1806,10 @@ object RpgProgressionEngine {
             emojiSymbol = "🔩",
             bgHex = 0xFF334155,
             accentHex = 0xFF94A3B8,
-            serviceTag = "ОГМ"
+            serviceTag = "ОГМ",
+            visualStyle = AvatarVisualStyle.FANTASY_BOGATYR,
+            rarity = AchievementRarity.COMMON,
+            priceCoins = 60
         ),
         WorkAvatarPreset(
             id = "av_photo_sniper",
@@ -1694,7 +1818,10 @@ object RpgProgressionEngine {
             emojiSymbol = "📸",
             bgHex = 0xFF831843,
             accentHex = 0xFFF472B6,
-            serviceTag = "Контроль"
+            serviceTag = "Контроль",
+            visualStyle = AvatarVisualStyle.ANIME_SNIPER,
+            rarity = AchievementRarity.RARE,
+            priceCoins = 120
         ),
         WorkAvatarPreset(
             id = "av_helmet_professor",
@@ -1703,7 +1830,10 @@ object RpgProgressionEngine {
             emojiSymbol = "👷",
             bgHex = 0xFF78350F,
             accentHex = 0xFFF59E0B,
-            serviceTag = "ТБ"
+            serviceTag = "ТБ",
+            visualStyle = AvatarVisualStyle.ANIME_PROFESSOR,
+            rarity = AchievementRarity.COMMON,
+            priceCoins = 0
         ),
         WorkAvatarPreset(
             id = "av_cathode_baron",
@@ -1712,7 +1842,10 @@ object RpgProgressionEngine {
             emojiSymbol = "🛡️",
             bgHex = 0xFF065F46,
             accentHex = 0xFF34D399,
-            serviceTag = "ОЭН"
+            serviceTag = "ОЭН",
+            visualStyle = AvatarVisualStyle.FANTASY_BARON,
+            rarity = AchievementRarity.EPIC,
+            priceCoins = 220
         ),
         WorkAvatarPreset(
             id = "av_night_briefing_legend",
@@ -1721,7 +1854,10 @@ object RpgProgressionEngine {
             emojiSymbol = "☕",
             bgHex = 0xFF3F2E21,
             accentHex = 0xFFD97706,
-            serviceTag = "Смена"
+            serviceTag = "Смена",
+            visualStyle = AvatarVisualStyle.ANIME_DEMON_LORD,
+            rarity = AchievementRarity.COMMON,
+            priceCoins = 60
         ),
         WorkAvatarPreset(
             id = "av_cyber_fitter",
@@ -1730,7 +1866,10 @@ object RpgProgressionEngine {
             emojiSymbol = "🤖",
             bgHex = 0xFF1E1B4B,
             accentHex = 0xFF6366F1,
-            serviceTag = "КИПиА"
+            serviceTag = "КИПиА",
+            visualStyle = AvatarVisualStyle.ANIME_MECHA,
+            rarity = AchievementRarity.LEGENDARY,
+            priceCoins = 350
         ),
         WorkAvatarPreset(
             id = "av_estacada_hawk",
@@ -1739,7 +1878,10 @@ object RpgProgressionEngine {
             emojiSymbol = "🦅",
             bgHex = 0xFF0C4A6E,
             accentHex = 0xFF38BDF8,
-            serviceTag = "УЭСАиТМ"
+            serviceTag = "УЭСАиТМ",
+            visualStyle = AvatarVisualStyle.FANTASY_VALKYRIE,
+            rarity = AchievementRarity.RARE,
+            priceCoins = 120
         ),
         WorkAvatarPreset(
             id = "av_manometer_oracle",
@@ -1748,7 +1890,10 @@ object RpgProgressionEngine {
             emojiSymbol = "🧭",
             bgHex = 0xFF115E59,
             accentHex = 0xFF14B8A6,
-            serviceTag = "КИПиА"
+            serviceTag = "КИПиА",
+            visualStyle = AvatarVisualStyle.FANTASY_ORACLE,
+            rarity = AchievementRarity.EPIC,
+            priceCoins = 220
         ),
         WorkAvatarPreset(
             id = "av_deadline_therapist",
@@ -1757,7 +1902,10 @@ object RpgProgressionEngine {
             emojiSymbol = "⏱️",
             bgHex = 0xFF581C87,
             accentHex = 0xFFD8B4FE,
-            serviceTag = "Смена"
+            serviceTag = "Смена",
+            visualStyle = AvatarVisualStyle.ANIME_PHANTOM,
+            rarity = AchievementRarity.EPIC,
+            priceCoins = 220
         ),
         WorkAvatarPreset(
             id = "av_megger_lord",
@@ -1766,7 +1914,10 @@ object RpgProgressionEngine {
             emojiSymbol = "🔋",
             bgHex = 0xFF14532D,
             accentHex = 0xFF4ADE80,
-            serviceTag = "ОГЭ"
+            serviceTag = "ОГЭ",
+            visualStyle = AvatarVisualStyle.ANIME_OVERLORD,
+            rarity = AchievementRarity.LEGENDARY,
+            priceCoins = 350
         ),
         WorkAvatarPreset(
             id = "av_arctic_shift_wolf",
@@ -1775,7 +1926,10 @@ object RpgProgressionEngine {
             emojiSymbol = "🐺",
             bgHex = 0xFF1E293B,
             accentHex = 0xFF7DD3FC,
-            serviceTag = "Обход"
+            serviceTag = "Обход",
+            visualStyle = AvatarVisualStyle.ANIME_FENRIR,
+            rarity = AchievementRarity.LEGENDARY,
+            priceCoins = 350
         )
     )
 
@@ -1784,13 +1938,35 @@ object RpgProgressionEngine {
         return workAvatarCatalog.firstOrNull { it.id == presetId }
     }
 
+    fun defaultAvatarPresetForEmployee(employee: CorporateEmployee): WorkAvatarPreset {
+        val hash = (employee.id.ifBlank { employee.fullName }.hashCode() and 0x7FFFFFFF)
+        return workAvatarCatalog[hash % workAvatarCatalog.size]
+    }
+
     fun resolveAvatarPresetForEmployee(
         employee: CorporateEmployee,
         profile: EmployeeRpgProfile
     ): WorkAvatarPreset {
         resolveAvatarPreset(profile.avatarPresetId)?.let { return it }
-        val hash = (employee.id.ifBlank { employee.fullName }.hashCode() and 0x7FFFFFFF)
-        return workAvatarCatalog[hash % workAvatarCatalog.size]
+        return defaultAvatarPresetForEmployee(employee)
+    }
+
+    /**
+     * Проверяет, открыт ли аватар у сотрудника:
+     * бесплатные стартовые образы (priceCoins == 0), дефолтный образ сотрудника,
+     * уже надетый или купленный за кристаллы (в списке unlockedAvatarIds).
+     */
+    fun isAvatarUnlocked(
+        employee: CorporateEmployee,
+        profile: EmployeeRpgProfile,
+        presetId: String
+    ): Boolean {
+        val preset = resolveAvatarPreset(presetId) ?: return false
+        if (preset.priceCoins <= 0) return true
+        if (presetId in profile.unlockedAvatarIds) return true
+        if (profile.avatarPresetId == presetId) return true
+        if (defaultAvatarPresetForEmployee(employee).id == presetId) return true
+        return false
     }
 
     fun setEmployeeAvatar(
@@ -1804,17 +1980,104 @@ object RpgProgressionEngine {
         val normId = employeeId.trim().replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
         val keys = listOf(canonicalId, employeeId, normId).filter { it.isNotBlank() }.distinct()
         var working = state
+        val cleanPreset = avatarPresetId.trim()
+        keys.forEach { key ->
+            working = ensureProfile(working, key)
+            val prof = working.profiles.getValue(key)
+            val updatedUnlocked = if (cleanPreset.isNotBlank()) {
+                (prof.unlockedAvatarIds + cleanPreset).distinct()
+            } else {
+                prof.unlockedAvatarIds
+            }
+            working = working.copy(
+                profiles = working.profiles + (key to prof.copy(
+                    avatarPresetId = cleanPreset,
+                    customAvatarUri = customAvatarUri.trim(),
+                    unlockedAvatarIds = updatedUnlocked
+                ))
+            )
+        }
+        return working
+    }
+
+    /**
+     * Покупка (если образ закрыт) или выбор (если уже открыт) фэнтези/аниме аватара за валюту (💎 кристаллы),
+     * получаемую за выполнение задач.
+     */
+    fun purchaseOrSelectAvatar(
+        state: RpgWorkspaceState,
+        employee: CorporateEmployee,
+        avatarPresetId: String,
+        customAvatarUri: String = "",
+        email: String = ""
+    ): Result<Pair<RpgWorkspaceState, String>> {
+        val cleanCustom = customAvatarUri.trim()
+        val effectiveEmail = email.ifBlank { employee.email }
+        if (cleanCustom.isNotBlank()) {
+            val next = setEmployeeAvatar(state, employee.id, avatarPresetId, cleanCustom, effectiveEmail)
+            return Result.success(next to "Установлено личное фото профиля")
+        }
+
+        val preset = resolveAvatarPreset(avatarPresetId)
+            ?: return Result.failure(IllegalArgumentException("Образ не найден"))
+        val currentProfile = state.profileForEmployee(employee)
+        val alreadyUnlocked = isAvatarUnlocked(employee, currentProfile, preset.id)
+
+        if (alreadyUnlocked) {
+            val next = setEmployeeAvatar(state, employee.id, preset.id, "", effectiveEmail)
+            return Result.success(next to "Выбран образ: «${preset.titleRu}»")
+        }
+
+        val price = preset.priceCoins
+        if (currentProfile.avatarCoins < price) {
+            val deficit = price - currentProfile.avatarCoins
+            return Result.failure(
+                IllegalStateException(
+                    "Недостаточно кристаллов для покупки «${preset.titleRu}»: нужно $price 💎 (не хватает $deficit 💎). Выполняйте задания высокой сложности для получения валюты!"
+                )
+            )
+        }
+
+        val canonicalId = com.example.data.model.SiteMemberDocument.canonicalMemberId(employee.id, effectiveEmail)
+        val normId = employee.id.trim().replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
+        val keys = listOf(canonicalId, employee.id, normId).filter { it.isNotBlank() }.distinct()
+        val newBalance = (currentProfile.avatarCoins - price).coerceAtLeast(0)
+        val newUnlocked = (currentProfile.unlockedAvatarIds + preset.id).distinct()
+
+        var working = state
         keys.forEach { key ->
             working = ensureProfile(working, key)
             val prof = working.profiles.getValue(key)
             working = working.copy(
                 profiles = working.profiles + (key to prof.copy(
-                    avatarPresetId = avatarPresetId.trim(),
-                    customAvatarUri = customAvatarUri.trim()
+                    avatarPresetId = preset.id,
+                    customAvatarUri = "",
+                    avatarCoins = newBalance,
+                    unlockedAvatarIds = (prof.unlockedAvatarIds + newUnlocked).distinct()
                 ))
             )
         }
-        return working
+
+        val purchaseTx = XpTransaction(
+            id = "xp_${System.currentTimeMillis()}_avbuy_${preset.id.takeLast(6)}",
+            employeeId = employee.id,
+            employeeName = employee.shortName,
+            taskTitle = preset.titleRu,
+            type = XpTransactionType.AVATAR_PURCHASE,
+            xpDelta = 0,
+            reputationDelta = 0,
+            coinsDelta = -price,
+            appliedMultipliersSummary = "${preset.visualStyle.badgeRu} • -${price} 💎",
+            reason = "Куплен аватар «${preset.titleRu}» за $price 💎",
+            actorId = employee.id,
+            actorName = employee.shortName
+        )
+        working = working.copy(
+            transactions = (listOf(purchaseTx) + working.transactions).take(400)
+        )
+        return Result.success(
+            working to "Куплен и надет новый образ «${preset.titleRu}» (-$price 💎, остаток: $newBalance 💎)"
+        )
     }
 
     fun setLeaderboardPrivacy(
@@ -1887,6 +2150,7 @@ object RpgProgressionEngine {
         val nextTotalXp = (profile.totalXp + tx.xpDelta).coerceAtLeast(0)
         val nextSeasonXp = (profile.seasonXp + tx.xpDelta).coerceAtLeast(0)
         val nextRepScore = (profile.reputation.score + tx.reputationDelta).coerceIn(0, 100)
+        val nextCoins = (profile.avatarCoins + tx.coinsDelta).coerceAtLeast(0)
         val updatedRepHistory = if (tx.reputationDelta != 0) {
             (listOf(
                 ReputationEntry(
@@ -1903,6 +2167,7 @@ object RpgProgressionEngine {
         val nextProfile = profile.copy(
             totalXp = nextTotalXp,
             seasonXp = nextSeasonXp,
+            avatarCoins = nextCoins,
             reputation = Reputation(score = nextRepScore, history = updatedRepHistory)
         )
         return working.copy(

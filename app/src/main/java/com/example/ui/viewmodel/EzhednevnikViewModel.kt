@@ -4199,22 +4199,21 @@ class EzhednevnikViewModel(
 
     fun updateMyAvatar(avatarPresetId: String, customAvatarUri: String) {
         val actor = activeEmployee.value
-        val updatedState = RpgProgressionEngine.setEmployeeAvatar(
+        val result = RpgProgressionEngine.purchaseOrSelectAvatar(
             state = _rpgState.value,
-            employeeId = actor.id,
+            employee = actor,
             avatarPresetId = avatarPresetId,
             customAvatarUri = customAvatarUri,
             email = actor.email.ifBlank { currentUserEmail }
         )
-        persistRpgState(updatedState)
-        val label = when {
-            customAvatarUri.isNotBlank() -> "Личное фото"
-            avatarPresetId.isNotBlank() -> {
-                RpgProgressionEngine.resolveAvatarPreset(avatarPresetId)?.titleRu ?: "Новый образ"
-            }
-            else -> "Стандартный образ"
+        if (result.isSuccess) {
+            val (updatedState, message) = result.getOrThrow()
+            persistRpgState(updatedState)
+            _bannerMessage.value = message
+        } else {
+            _bannerMessage.value = result.exceptionOrNull()?.localizedMessage
+                ?: "Не удалось выбрать или купить аватар"
         }
-        _bannerMessage.value = "Аватар профиля обновлён: $label"
     }
 
     fun adjustEmployeeRpgManually(

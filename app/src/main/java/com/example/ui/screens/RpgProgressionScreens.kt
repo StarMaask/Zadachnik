@@ -86,6 +86,99 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.material.icons.filled.Groups
+
+@Composable
+fun RpgProgressionScreen(
+    activeEmployee: CorporateEmployee,
+    availableEmployees: List<CorporateEmployee>,
+    rpgState: RpgWorkspaceState,
+    currentEpochDay: Long,
+    onUpgradeSkill: (String) -> Unit,
+    onResetSkillsForSeason: () -> Unit,
+    onEquipInventoryItem: (String) -> Unit,
+    onUseStreakRecovery: () -> Unit,
+    onActivatePrestige: () -> Unit,
+    onSetLeaderboardPrivacy: (LeaderboardPrivacy) -> Unit,
+    onAdjustEmployeeRpg: (CorporateEmployee, Int, Int, String) -> Unit
+) {
+    val viewerProfile = remember(rpgState, activeEmployee) {
+        rpgState.profileForEmployee(activeEmployee)
+    }
+    val viewerLevel = remember(viewerProfile.totalXp, rpgState.config) {
+        RpgProgressionEngine.resolveUserLevel(viewerProfile.totalXp, rpgState.config)
+    }
+    val viewerStatus = remember(activeEmployee.role, viewerLevel.level) {
+        RpgProgressionEngine.resolveUserStatus(activeEmployee.role, viewerLevel.level)
+    }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("rpg_progression_screen_list"),
+        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 36.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = "РПГ и Рейтинг",
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    Text(
+                        text = "${rpgState.currentSeason.titleRu} • Уровень ${viewerLevel.level} (${viewerStatus.titleRu})",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(42.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color(0xFFD97706).copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.EmojiEvents,
+                        contentDescription = null,
+                        tint = Color(0xFFD97706),
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
+        }
+
+        item {
+            RpgProgressionHubContent(
+                activeEmployee = activeEmployee,
+                availableEmployees = availableEmployees,
+                rpgState = rpgState,
+                currentEpochDay = currentEpochDay,
+                onUpgradeSkill = onUpgradeSkill,
+                onResetSkillsForSeason = onResetSkillsForSeason,
+                onEquipInventoryItem = onEquipInventoryItem,
+                onUseStreakRecovery = onUseStreakRecovery,
+                onActivatePrestige = onActivatePrestige,
+                onSetLeaderboardPrivacy = onSetLeaderboardPrivacy,
+                onAdjustEmployeeRpg = onAdjustEmployeeRpg
+            )
+        }
+    }
+}
+
 @Composable
 fun RpgProgressionHubContent(
     activeEmployee: CorporateEmployee,
@@ -100,10 +193,17 @@ fun RpgProgressionHubContent(
     onSetLeaderboardPrivacy: (LeaderboardPrivacy) -> Unit,
     onAdjustEmployeeRpg: (CorporateEmployee, Int, Int, String) -> Unit
 ) {
-    val visibleEmployees = remember(activeEmployee, availableEmployees) {
-        (listOf(activeEmployee) + availableEmployees)
-            .distinctBy { it.id }
-            .filter { RpgProgressionEngine.canViewProgression(activeEmployee, it) }
+    val viewerProfile = remember(rpgState, activeEmployee) {
+        rpgState.profileForEmployee(activeEmployee)
+    }
+    val viewerLevel = remember(viewerProfile.totalXp, rpgState.config) {
+        RpgProgressionEngine.resolveUserLevel(viewerProfile.totalXp, rpgState.config)
+    }
+    val siteStatsUnlocked = remember(activeEmployee, rpgState) {
+        RpgProgressionEngine.hasUnlockedSitePersonnelBriefStats(activeEmployee, rpgState)
+    }
+    val visibleEmployees = remember(activeEmployee, availableEmployees, rpgState) {
+        RpgProgressionEngine.resolveSitePersonnelForBriefStats(activeEmployee, availableEmployees, rpgState)
     }
 
     var inspectedEmployeeId by remember(activeEmployee.id) { mutableStateOf(activeEmployee.id) }
@@ -119,7 +219,7 @@ fun RpgProgressionHubContent(
         RpgProgressionEngine.resolveUserStatus(targetEmployee.role, userLevel.level)
     }
 
-    var selectedSubtab by remember { mutableIntStateOf(0) } // 0=Профиль, 1=Навыки, 2=Квесты и Награды, 3=Рейтинг и Лог
+    var selectedSubtab by remember { mutableIntStateOf(0) } // 0=Профиль, 1=Навыки, 2=Квесты и Награды, 3=Рейтинг и Лог, 4=Персонал участка
     var adjustTarget by remember { mutableStateOf<CorporateEmployee?>(null) }
     var showPrestigeConfirm by remember { mutableStateOf(false) }
     var showResetConfirm by remember { mutableStateOf(false) }
@@ -151,6 +251,20 @@ fun RpgProgressionHubContent(
             onRequestPrestige = { showPrestigeConfirm = true }
         )
 
+        RpgSitePersonnelBriefStatsSection(
+            viewer = activeEmployee,
+            viewerLevel = viewerLevel,
+            siteStatsUnlocked = siteStatsUnlocked,
+            siteEmployees = visibleEmployees,
+            rpgState = rpgState,
+            selectedEmployeeId = targetEmployee.id,
+            forceExpanded = selectedSubtab == 4,
+            onSelectEmployee = { empId ->
+                inspectedEmployeeId = empId
+            },
+            onRequestAdjust = { emp -> adjustTarget = emp }
+        )
+
         RpgSubtabSwitcher(
             selectedSubtab = selectedSubtab,
             onSelect = { selectedSubtab = it }
@@ -178,7 +292,7 @@ fun RpgProgressionHubContent(
                 rpgState = rpgState,
                 currentEpochDay = currentEpochDay
             )
-            else -> RpgLeaderboardAndLogTab(
+            3 -> RpgLeaderboardAndLogTab(
                 viewer = activeEmployee,
                 targetEmployee = targetEmployee,
                 availableEmployees = availableEmployees,
@@ -187,6 +301,18 @@ fun RpgProgressionHubContent(
                 isSelf = isSelf,
                 onSetPrivacy = onSetLeaderboardPrivacy
             )
+            else -> {
+                // Вкладка «Персонал участка» раскрывает карточки краткой статистики выше; дополнительно показываем сводный рейтинг участка
+                RpgLeaderboardAndLogTab(
+                    viewer = activeEmployee,
+                    targetEmployee = targetEmployee,
+                    availableEmployees = visibleEmployees,
+                    profile = profile,
+                    rpgState = rpgState,
+                    isSelf = isSelf,
+                    onSetPrivacy = onSetLeaderboardPrivacy
+                )
+            }
         }
     }
 
@@ -254,6 +380,198 @@ fun RpgProgressionHubContent(
                 TextButton(onClick = { showResetConfirm = false }) { Text("Отмена") }
             }
         )
+    }
+}
+
+@Composable
+private fun RpgSitePersonnelBriefStatsSection(
+    viewer: CorporateEmployee,
+    viewerLevel: com.example.domain.rpg.UserLevel,
+    siteStatsUnlocked: Boolean,
+    siteEmployees: List<CorporateEmployee>,
+    rpgState: RpgWorkspaceState,
+    selectedEmployeeId: String,
+    forceExpanded: Boolean,
+    onSelectEmployee: (String) -> Unit,
+    onRequestAdjust: (CorporateEmployee) -> Unit
+) {
+    val cleanSub = remember(viewer.groupName) {
+        com.example.data.seed.CorporateSeedData.sanitizeSubdivisionName(viewer.groupName)
+    }
+    val cleanSite = remember(viewer.siteName, cleanSub) {
+        com.example.data.seed.CorporateSeedData.sanitizeSiteOrLocation(
+            raw = viewer.siteName,
+            fallbackSubdivision = cleanSub
+        )
+    }
+    val unlockLvl = RpgProgressionEngine.SITE_PERSONNEL_STATS_UNLOCK_LEVEL
+    val xpForLevel3 = remember(rpgState.config) {
+        rpgState.config.xpRequiredForLevel(unlockLvl)
+    }
+    var isExpanded by remember { mutableStateOf(true) }
+    val effectiveExpanded = isExpanded || forceExpanded
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(
+            1.dp,
+            if (siteStatsUnlocked) MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+            else MaterialTheme.colorScheme.outlineVariant
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("rpg_site_personnel_stats_section")
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(enabled = siteStatsUnlocked) { isExpanded = !isExpanded }
+                    .testTag("rpg_site_personnel_stats_header"),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = if (siteStatsUnlocked) Icons.Default.Groups else Icons.Default.Lock,
+                        contentDescription = null,
+                        tint = if (siteStatsUnlocked) MaterialTheme.colorScheme.primary else Color(0xFFD97706),
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "Краткая статистика персонала участка ($cleanSite)",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = if (siteStatsUnlocked) {
+                                "Сотрудников участка: ${siteEmployees.size} • Нажмите на карточку для обзора профиля"
+                            } else {
+                                "Открывается для рабочих и ИТР после получения $unlockLvl-го уровня"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (siteStatsUnlocked) {
+                            Color(0xFF15803D).copy(alpha = 0.14f)
+                        } else {
+                            Color(0xFFD97706).copy(alpha = 0.14f)
+                        }
+                    ) {
+                        Text(
+                            text = if (siteStatsUnlocked) {
+                                "Открыто • Ур.${viewerLevel.level}"
+                            } else {
+                                "Ур.${viewerLevel.level}/$unlockLvl"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = if (siteStatsUnlocked) Color(0xFF15803D) else Color(0xFFB45309),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                    if (siteStatsUnlocked) {
+                        Icon(
+                            imageVector = if (effectiveExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                            contentDescription = if (effectiveExpanded) "Свернуть" else "Развернуть",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            if (!siteStatsUnlocked) {
+                val remainingXp = (xpForLevel3 - viewerLevel.totalXp).coerceAtLeast(0)
+                val progressTo3 = if (xpForLevel3 <= 0) 1f else (viewerLevel.totalXp.toFloat() / xpForLevel3.toFloat()).coerceIn(0f, 1f)
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Прогресс до $unlockLvl-го уровня",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "${viewerLevel.totalXp} / $xpForLevel3 XP (осталось $remainingXp XP)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    LinearProgressIndicator(
+                        progress = { progressTo3 },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(7.dp)
+                            .clip(RoundedCornerShape(4.dp)),
+                        color = Color(0xFFD97706),
+                        trackColor = MaterialTheme.colorScheme.surfaceVariant
+                    )
+                    Text(
+                        text = "Выполняйте и сдавайте задачи в срок, чтобы достичь $unlockLvl-го уровня и открыть карточки краткой статистики коллег со своего участка ($cleanSite).",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            } else if (effectiveExpanded) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                val sortedSiteEmployees = remember(siteEmployees, rpgState) {
+                    siteEmployees.sortedWith(
+                        compareByDescending<CorporateEmployee> { emp ->
+                            rpgState.profileForEmployee(emp).totalXp
+                        }.thenBy { it.fullName }
+                    )
+                }
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.testTag("rpg_site_personnel_cards_list")
+                ) {
+                    sortedSiteEmployees.forEach { emp ->
+                        val empProfile = rpgState.profileForEmployee(emp)
+                        val empLevel = RpgProgressionEngine.resolveUserLevel(empProfile.totalXp, rpgState.config)
+                        val empStatus = RpgProgressionEngine.resolveUserStatus(emp.role, empLevel.level)
+                        val isSelectedEmp = emp.id == selectedEmployeeId
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .clickable { onSelectEmployee(emp.id) }
+                                .testTag("rpg_site_card_${emp.id}")
+                        ) {
+                            RpgHeroSummaryCard(
+                                targetEmployee = emp,
+                                isSelf = emp.id == viewer.id,
+                                canAdjust = RpgProgressionEngine.canAdjustProgression(viewer) && isSelectedEmp,
+                                profile = empProfile,
+                                level = empLevel,
+                                status = empStatus,
+                                config = rpgState.config,
+                                onRequestAdjust = { onRequestAdjust(emp) },
+                                onRequestPrestige = {}
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -514,7 +832,8 @@ private fun RpgSubtabSwitcher(
         "Серия и Инвентарь",
         "Навыки (5 веток)",
         "Квесты и Награды",
-        "Рейтинг и Лог"
+        "Рейтинг и Лог",
+        "Персонал участка"
     )
     Row(
         modifier = Modifier

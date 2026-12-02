@@ -42,6 +42,7 @@ import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.HourglassTop
@@ -174,6 +175,7 @@ enum class MainNavDestination(
     ARCHIVE("archive", "Архив отчетов", Icons.Default.Inventory2),
     REPORTING("reporting", "Отчетная документация", Icons.Default.Description),
     STATS("stats", "Сводка", Icons.Default.Analytics),
+    RPG("rpg", "РПГ и Рейтинг", Icons.Default.EmojiEvents),
     ADMIN("admin", "Персонал", Icons.Default.AdminPanelSettings)
 }
 
@@ -339,6 +341,7 @@ fun MainFeatureScreen(
                 MainNavDestination.TODAY,
                 MainNavDestination.ARCHIVE,
                 MainNavDestination.STATS,
+                MainNavDestination.RPG,
                 MainNavDestination.ADMIN
             )
         } else {
@@ -539,6 +542,14 @@ fun MainFeatureScreen(
                                         }
                                     )
                                 }
+                                DropdownMenuItem(
+                                    text = { Text("РПГ и Рейтинг") },
+                                    leadingIcon = { Icon(Icons.Default.EmojiEvents, contentDescription = null) },
+                                    onClick = {
+                                        showTopOverflowMenu = false
+                                        currentTab = MainNavDestination.RPG
+                                    }
+                                )
                                 if (isAdminOrHead) {
                                     DropdownMenuItem(
                                         text = { Text("Персонал и роли") },
@@ -614,11 +625,14 @@ fun MainFeatureScreen(
                                     }
                                 },
                                 label = {
+                                    val isMultiWordTab = dest == MainNavDestination.REPORTING ||
+                                        dest == MainNavDestination.RPG ||
+                                        dest == MainNavDestination.ARCHIVE
                                     Text(
                                         text = tabTitle,
-                                        fontSize = if (dest == MainNavDestination.REPORTING) 9.sp else 10.sp,
+                                        fontSize = if (isMultiWordTab) 9.sp else 10.sp,
                                         lineHeight = 10.5.sp,
-                                        maxLines = if (dest == MainNavDestination.REPORTING) 2 else 1,
+                                        maxLines = if (isMultiWordTab) 2 else 1,
                                         textAlign = TextAlign.Center,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -938,6 +952,21 @@ fun MainFeatureScreen(
                                         includePhotos = true
                                     )
                                 }
+                            )
+                        }
+                        MainNavDestination.RPG -> {
+                            RpgProgressionScreen(
+                                activeEmployee = activeEmployee,
+                                availableEmployees = availableEmployees,
+                                rpgState = rpgState,
+                                currentEpochDay = currentEpochDay,
+                                onUpgradeSkill = viewModel::upgradeRpgSkill,
+                                onResetSkillsForSeason = viewModel::resetRpgSkillsForSeason,
+                                onEquipInventoryItem = viewModel::equipRpgInventoryItem,
+                                onUseStreakRecovery = viewModel::useRpgStreakRecovery,
+                                onActivatePrestige = viewModel::activateRpgPrestige,
+                                onSetLeaderboardPrivacy = viewModel::setRpgLeaderboardPrivacy,
+                                onAdjustEmployeeRpg = viewModel::adjustEmployeeRpgManually
                             )
                         }
                         MainNavDestination.ADMIN -> {

@@ -1633,7 +1633,7 @@ object ReportDocumentGenerator {
         sectionKind: ReportSectionKind
     ): List<ReportTableRow> {
         val visibleEmployees = employees.filter {
-            com.example.domain.rpg.RpgProgressionEngine.canViewProgression(actor, it)
+            com.example.domain.rpg.RpgProgressionEngine.canViewProgression(actor, it, rpgState)
         }.distinctBy { it.id }
         return visibleEmployees.mapIndexed { idx, emp ->
             val profile = rpgState.profileForEmployee(emp)

@@ -1191,27 +1191,6 @@ fun StatisticsDashboardScreen(
                                     modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp)
                                 )
                             }
-
-                            val isRpgTab = selectedStatsViewTab == 2
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = if (isRpgTab) MaterialTheme.colorScheme.surface else Color.Transparent,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable { selectedStatsViewTab = 2 }
-                                    .testTag("stats_tab_rpg")
-                            ) {
-                                Text(
-                                    text = "RPG и рейтинг",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = if (isRpgTab) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (isRpgTab) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    textAlign = TextAlign.Center,
-                                    maxLines = 1,
-                                    modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp)
-                                )
-                            }
                         }
                     }
                 }
@@ -1222,23 +1201,7 @@ fun StatisticsDashboardScreen(
             it.taskStatus == TaskStatus.APPROVED || it.taskStatus == TaskStatus.ARCHIVED
         }
 
-        if (selectedStatsViewTab == 2) {
-            item(key = "stats_rpg_hub") {
-                RpgProgressionHubContent(
-                    activeEmployee = activeEmployee,
-                    availableEmployees = availableEmployees,
-                    rpgState = rpgState,
-                    currentEpochDay = currentEpochDay,
-                    onUpgradeSkill = onUpgradeSkill,
-                    onResetSkillsForSeason = onResetSkillsForSeason,
-                    onEquipInventoryItem = onEquipInventoryItem,
-                    onUseStreakRecovery = onUseStreakRecovery,
-                    onActivatePrestige = onActivatePrestige,
-                    onSetLeaderboardPrivacy = onSetLeaderboardPrivacy,
-                    onAdjustEmployeeRpg = onAdjustEmployeeRpg
-                )
-            }
-        } else if (selectedStatsViewTab == 1) {
+        if (selectedStatsViewTab == 1) {
             item {
                 Text(
                     text = "Выполненные и принятые задачи за период ($periodDateRangeLabel): ${acceptedArchiveTasks.size}",

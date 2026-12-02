@@ -2308,6 +2308,109 @@ class ExampleUnitTest {
         assertEquals(TaskStatus.REJECTED, mergedRejectedForWorker.taskStatus)
         assertEquals("Добавить фото клеммника", mergedRejectedForWorker.rejectionReason)
     }
+
+    @Test
+    fun `rpg tab is a dedicated destination and reaching level 3 unlocks brief site personnel statistics for workers and itr`() {
+        // 1. Dedicated RPG & Rating tab exists in MainNavDestination
+        val rpgTab = com.example.ui.screens.MainNavDestination.RPG
+        assertEquals("rpg", rpgTab.route)
+        assertEquals("РПГ и Рейтинг", rpgTab.titleRu)
+
+        val workerSameSite = CorporateEmployee(
+            id = "emp_w_uesaitm",
+            fullName = "Дорохов Сергей Николаевич",
+            shortName = "Дорохов С.Н.",
+            position = "Электромеханик",
+            role = CorporateRole.WORKER,
+            groupId = "grp_1",
+            groupName = "ЛПДС \"Быково\"",
+            siteId = "site_1",
+            siteName = "УЭСАиТМ",
+            supervisorId = "emp_itr_uesaitm",
+            phone = "",
+            email = "dorohov@site.ru"
+        )
+        val itrSameSite = CorporateEmployee(
+            id = "emp_itr_uesaitm",
+            fullName = "Плиткин Дмитрий Александрович",
+            shortName = "Плиткин Д.А.",
+            position = "инженер по КИПиА",
+            role = CorporateRole.ITR,
+            groupId = "grp_1",
+            groupName = "ЛПДС \"Быково\"",
+            siteId = "site_1",
+            siteName = "УЭСАиТМ",
+            supervisorId = null,
+            phone = "",
+            email = "plitkin@site.ru"
+        )
+        val workerOtherSite = workerSameSite.copy(
+            id = "emp_w_nps2",
+            fullName = "Петров К.Н.",
+            shortName = "Петров К.Н.",
+            siteName = "НПС-2",
+            email = "petrov@site.ru"
+        )
+        val allEmployees = listOf(workerSameSite, itrSameSite, workerOtherSite)
+
+        val config = GamificationConfig()
+        val level3MinXp = config.xpRequiredForLevel(3)
+
+        // 2. At Level 1 / Level 2 (below Level 3), Worker and ITR only see themselves
+        val lowLevelState = RpgWorkspaceState(
+            config = config,
+            profiles = mapOf(
+                workerSameSite.id to EmployeeRpgProfile(employeeId = workerSameSite.id, totalXp = level3MinXp - 10),
+                itrSameSite.id to EmployeeRpgProfile(employeeId = itrSameSite.id, totalXp = 20)
+            )
+        )
+        assertFalse(RpgProgressionEngine.hasUnlockedSitePersonnelBriefStats(workerSameSite, lowLevelState))
+        assertFalse(RpgProgressionEngine.hasUnlockedSitePersonnelBriefStats(itrSameSite, lowLevelState))
+        assertEquals(
+            listOf(workerSameSite.id),
+            RpgProgressionEngine.resolveSitePersonnelForBriefStats(workerSameSite, allEmployees, lowLevelState).map { it.id }
+        )
+        assertEquals(
+            listOf(itrSameSite.id),
+            RpgProgressionEngine.resolveSitePersonnelForBriefStats(itrSameSite, allEmployees, lowLevelState).map { it.id }
+        )
+
+        // 3. Upon reaching Level 3+, both Worker and ITR unlock brief statistics for personnel on their site (УЭСАиТМ), excluding НПС-2
+        val level3PlusState = RpgWorkspaceState(
+            config = config,
+            profiles = mapOf(
+                workerSameSite.id to EmployeeRpgProfile(employeeId = workerSameSite.id, totalXp = level3MinXp),
+                itrSameSite.id to EmployeeRpgProfile(employeeId = itrSameSite.id, totalXp = 887, seasonXp = 887, skillPointsAvailable = 5)
+            )
+        )
+        assertTrue(RpgProgressionEngine.hasUnlockedSitePersonnelBriefStats(workerSameSite, level3PlusState))
+        assertTrue(RpgProgressionEngine.hasUnlockedSitePersonnelBriefStats(itrSameSite, level3PlusState))
+
+        val workerSitePersonnel = RpgProgressionEngine.resolveSitePersonnelForBriefStats(
+            viewer = workerSameSite,
+            availableEmployees = allEmployees,
+            state = level3PlusState
+        )
+        assertEquals(setOf(workerSameSite.id, itrSameSite.id), workerSitePersonnel.map { it.id }.toSet())
+        assertFalse(workerSitePersonnel.any { it.id == workerOtherSite.id })
+
+        val itrSitePersonnel = RpgProgressionEngine.resolveSitePersonnelForBriefStats(
+            viewer = itrSameSite,
+            availableEmployees = allEmployees,
+            state = level3PlusState
+        )
+        assertEquals(setOf(workerSameSite.id, itrSameSite.id), itrSitePersonnel.map { it.id }.toSet())
+        assertFalse(itrSitePersonnel.any { it.id == workerOtherSite.id })
+
+        // Verify Plitkin at 887 XP resolves to Level 5 ("Старший ИТР", "Расширенная координация участка") matching the screenshot
+        val plitkinLevel = RpgProgressionEngine.resolveUserLevel(887, config)
+        val plitkinStatus = RpgProgressionEngine.resolveUserStatus(CorporateRole.ITR, plitkinLevel.level)
+        assertEquals(5, plitkinLevel.level)
+        assertEquals(1269, plitkinLevel.nextLevelXp)
+        assertEquals("Старший ИТР", plitkinStatus.titleRu)
+        assertEquals("Расширенная координация участка", plitkinStatus.perkRu)
+    }
 }
+
 
 

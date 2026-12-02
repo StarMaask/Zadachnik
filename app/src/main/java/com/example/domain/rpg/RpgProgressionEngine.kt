@@ -858,12 +858,88 @@ object RpgProgressionEngine {
         )
     }
 
-    fun canViewProgression(viewer: CorporateEmployee, target: CorporateEmployee): Boolean {
+    const val SITE_PERSONNEL_STATS_UNLOCK_LEVEL = 3
+
+    fun isSameSitePersonnel(viewer: CorporateEmployee, target: CorporateEmployee): Boolean {
+        if (viewer.id == target.id) return true
+        val vRawSite = viewer.siteName.trim()
+        val tRawSite = target.siteName.trim()
+        if (vRawSite.isNotBlank() && tRawSite.isNotBlank()) {
+            if (vRawSite.equals(tRawSite, ignoreCase = true)) return true
+            val vClean = com.example.data.seed.CorporateSeedData.sanitizeSiteOrLocation(
+                raw = vRawSite,
+                fallbackSubdivision = com.example.data.seed.CorporateSeedData.sanitizeSubdivisionName(viewer.groupName)
+            )
+            val tClean = com.example.data.seed.CorporateSeedData.sanitizeSiteOrLocation(
+                raw = tRawSite,
+                fallbackSubdivision = com.example.data.seed.CorporateSeedData.sanitizeSubdivisionName(target.groupName)
+            )
+            return vClean.equals(tClean, ignoreCase = true)
+        }
+        if (viewer.siteId.isNotBlank() && target.siteId.isNotBlank() &&
+            viewer.siteId.equals(target.siteId, ignoreCase = true)
+        ) {
+            return true
+        }
+        if (viewer.groupName.isNotBlank() && target.groupName.isNotBlank() &&
+            viewer.groupName.trim().equals(target.groupName.trim(), ignoreCase = true)
+        ) {
+            return true
+        }
+        return true
+    }
+
+    /**
+     * Для рабочих (WORKER) и ИТР (ITR) после достижения 3-го уровня открывается функционал
+     * просмотра краткой статистики персонала со своего участка. Руководителю и Администратору доступно всегда.
+     */
+    fun hasUnlockedSitePersonnelBriefStats(
+        viewer: CorporateEmployee,
+        state: RpgWorkspaceState
+    ): Boolean {
+        if (viewer.role.isAdminOrHead) return true
+        val viewerProfile = state.profileForEmployee(viewer)
+        val viewerLevel = resolveUserLevel(viewerProfile.totalXp, state.config).level
+        return viewerLevel >= SITE_PERSONNEL_STATS_UNLOCK_LEVEL
+    }
+
+    /**
+     * Возвращает список персонала своего участка, чью краткую статистику может просматривать сотрудник.
+     * Для рабочих и ИТР до 3-го уровня возвращает только самого сотрудника;
+     * начиная с 3-го уровня — весь персонал со своего участка.
+     */
+    fun resolveSitePersonnelForBriefStats(
+        viewer: CorporateEmployee,
+        availableEmployees: List<CorporateEmployee>,
+        state: RpgWorkspaceState
+    ): List<CorporateEmployee> {
+        val allUnique = (listOf(viewer) + availableEmployees).distinctBy { it.id }
+        if (viewer.role.isAdminOrHead) {
+            return allUnique
+        }
+        if (!hasUnlockedSitePersonnelBriefStats(viewer, state)) {
+            return listOf(viewer)
+        }
+        return allUnique.filter { target ->
+            isSameSitePersonnel(viewer, target)
+        }
+    }
+
+    fun canViewProgression(
+        viewer: CorporateEmployee,
+        target: CorporateEmployee,
+        state: RpgWorkspaceState? = null
+    ): Boolean {
         if (viewer.id == target.id) return true
         if (viewer.role.isAdminOrHead) return true
+        if (state != null) {
+            return hasUnlockedSitePersonnelBriefStats(viewer, state) && isSameSitePersonnel(viewer, target)
+        }
         if (viewer.role == CorporateRole.ITR) {
             return target.role == CorporateRole.WORKER &&
-                (target.groupId == viewer.groupId || target.groupName.equals(viewer.groupName, ignoreCase = true))
+                (target.groupId == viewer.groupId ||
+                    target.groupName.equals(viewer.groupName, ignoreCase = true) ||
+                    isSameSitePersonnel(viewer, target))
         }
         return false
     }

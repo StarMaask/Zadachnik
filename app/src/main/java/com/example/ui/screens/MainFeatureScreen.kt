@@ -671,8 +671,14 @@ fun MainFeatureScreen(
                             } else {
                                 dest.icon
                             }
+                            val isSelectedRailDest = when (dest) {
+                                MainNavDestination.STATS -> currentTab == MainNavDestination.STATS ||
+                                    currentTab == MainNavDestination.ARCHIVE ||
+                                    currentTab == MainNavDestination.REPORTING
+                                else -> currentTab == dest
+                            }
                             NavigationRailItem(
-                                selected = currentTab == dest,
+                                selected = isSelectedRailDest,
                                 onClick = { currentTab = dest },
                                 icon = {
                                     when {

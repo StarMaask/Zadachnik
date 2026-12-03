@@ -540,8 +540,29 @@ object LocalWorkspaceStore {
                         put("equippedBadgeId", p.inventory.equippedBadgeId ?: "")
                         put("equippedFrameId", p.inventory.equippedFrameId ?: "")
                         put("equippedTitleId", p.inventory.equippedTitleId ?: "")
+                        put("equippedThemeId", p.inventory.equippedThemeId ?: "")
                         put("streakRecoveryTokens", p.inventory.streakRecoveryTokens)
+                        put("xpBoosterCharges", p.inventory.xpBoosterCharges)
                     })
+                    put("perkRedemptions", JSONArray().apply {
+                        p.perkRedemptions.take(40).forEach { pr ->
+                            put(JSONObject().apply {
+                                put("id", pr.id)
+                                put("employeeId", pr.employeeId)
+                                put("employeeName", pr.employeeName)
+                                put("perkType", pr.perkType.name)
+                                put("priceCoins", pr.priceCoins)
+                                put("status", pr.status.name)
+                                put("requestedAtMillis", pr.requestedAtMillis)
+                                put("reviewedByName", pr.reviewedByName)
+                                put("reviewedAtMillis", pr.reviewedAtMillis ?: -1L)
+                                put("note", pr.note)
+                            })
+                        }
+                    })
+                    put("peerGiftsSentCount", p.peerGiftsSentCount)
+                    put("peerGiftsReceivedCount", p.peerGiftsReceivedCount)
+                    put("totemContributedCoins", p.totemContributedCoins)
                     put("reputation", JSONObject().apply {
                         put("score", p.reputation.score)
                         put("history", JSONArray().apply {
@@ -572,6 +593,7 @@ object LocalWorkspaceStore {
                 })
             }
             put("profiles", profilesArr)
+            put("siteTotemPoolCoins", state.siteTotemPoolCoins)
             val txArr = JSONArray()
             state.transactions.take(300).forEach { tx ->
                 txArr.put(JSONObject().apply {
@@ -712,8 +734,38 @@ object LocalWorkspaceStore {
                         equippedBadgeId = invObj?.optString("equippedBadgeId")?.takeIf { it.isNotBlank() },
                         equippedFrameId = invObj?.optString("equippedFrameId")?.takeIf { it.isNotBlank() },
                         equippedTitleId = invObj?.optString("equippedTitleId")?.takeIf { it.isNotBlank() },
-                        streakRecoveryTokens = invObj?.optInt("streakRecoveryTokens", 1) ?: 1
+                        equippedThemeId = invObj?.optString("equippedThemeId")?.takeIf { it.isNotBlank() },
+                        streakRecoveryTokens = invObj?.optInt("streakRecoveryTokens", 1) ?: 1,
+                        xpBoosterCharges = invObj?.optInt("xpBoosterCharges", 0) ?: 0
                     )
+                    val perksList = buildList {
+                        val prArr = po.optJSONArray("perkRedemptions")
+                        if (prArr != null) {
+                            for (j in 0 until prArr.length()) {
+                                val pro = prArr.optJSONObject(j) ?: continue
+                                val perkType = com.example.domain.rpg.WorkPerkType.entries.firstOrNull {
+                                    it.name == pro.optString("perkType")
+                                } ?: com.example.domain.rpg.WorkPerkType.ROUTE_CHOICE
+                                val perkStatus = com.example.domain.rpg.WorkPerkStatus.entries.firstOrNull {
+                                    it.name == pro.optString("status")
+                                } ?: com.example.domain.rpg.WorkPerkStatus.PENDING
+                                add(
+                                    com.example.domain.rpg.WorkPerkRedemption(
+                                        id = pro.optString("id"),
+                                        employeeId = pro.optString("employeeId", empId),
+                                        employeeName = pro.optString("employeeName"),
+                                        perkType = perkType,
+                                        priceCoins = pro.optInt("priceCoins", perkType.priceCoins),
+                                        status = perkStatus,
+                                        requestedAtMillis = pro.optLong("requestedAtMillis", 0L),
+                                        reviewedByName = pro.optString("reviewedByName", ""),
+                                        reviewedAtMillis = pro.optLong("reviewedAtMillis", -1L).takeIf { it > 0L },
+                                        note = pro.optString("note", "")
+                                    )
+                                )
+                            }
+                        }
+                    }
                     val repObj = po.optJSONObject("reputation")
                     val repHist = buildList {
                         val hArr = repObj?.optJSONArray("history")
@@ -771,7 +823,11 @@ object LocalWorkspaceStore {
                         avatarPresetId = po.optString("avatarPresetId", ""),
                         customAvatarUri = po.optString("customAvatarUri", ""),
                         avatarCoins = po.optInt("avatarCoins", 120),
-                        unlockedAvatarIds = jsonArrayToList(po.optJSONArray("unlockedAvatarIds"))
+                        unlockedAvatarIds = jsonArrayToList(po.optJSONArray("unlockedAvatarIds")),
+                        perkRedemptions = perksList,
+                        peerGiftsSentCount = po.optInt("peerGiftsSentCount", 0),
+                        peerGiftsReceivedCount = po.optInt("peerGiftsReceivedCount", 0),
+                        totemContributedCoins = po.optInt("totemContributedCoins", 0)
                     )
                 }
             }
@@ -811,7 +867,8 @@ object LocalWorkspaceStore {
                 config = config,
                 currentSeason = season,
                 profiles = profilesMap,
-                transactions = txList
+                transactions = txList,
+                siteTotemPoolCoins = root.optInt("siteTotemPoolCoins", 450)
             )
         }.getOrNull()
     }
@@ -828,8 +885,8 @@ object LocalWorkspaceStore {
         a: com.example.domain.rpg.EmployeeRpgProfile,
         b: com.example.domain.rpg.EmployeeRpgProfile
     ): com.example.domain.rpg.EmployeeRpgProfile {
-        val scoreA = a.prestige.prestigeLevel * 50000 + a.totalXp + a.skillPointsSpent * 100 + a.achievements.size * 50 + a.questProgress.size * 10 + a.unlockedAvatarIds.size * 25
-        val scoreB = b.prestige.prestigeLevel * 50000 + b.totalXp + b.skillPointsSpent * 100 + b.achievements.size * 50 + b.questProgress.size * 10 + b.unlockedAvatarIds.size * 25
+        val scoreA = a.prestige.prestigeLevel * 50000 + a.totalXp + a.skillPointsSpent * 100 + a.achievements.size * 50 + a.questProgress.size * 10 + a.unlockedAvatarIds.size * 25 + a.perkRedemptions.size * 30
+        val scoreB = b.prestige.prestigeLevel * 50000 + b.totalXp + b.skillPointsSpent * 100 + b.achievements.size * 50 + b.questProgress.size * 10 + b.unlockedAvatarIds.size * 25 + b.perkRedemptions.size * 30
         val primary = if (scoreA >= scoreB) a else b
         val secondary = if (scoreA >= scoreB) b else a
 
@@ -865,8 +922,18 @@ object LocalWorkspaceStore {
             equippedBadgeId = primary.inventory.equippedBadgeId ?: secondary.inventory.equippedBadgeId,
             equippedFrameId = primary.inventory.equippedFrameId ?: secondary.inventory.equippedFrameId,
             equippedTitleId = primary.inventory.equippedTitleId ?: secondary.inventory.equippedTitleId,
-            streakRecoveryTokens = maxOf(primary.inventory.streakRecoveryTokens, secondary.inventory.streakRecoveryTokens)
+            equippedThemeId = primary.inventory.equippedThemeId ?: secondary.inventory.equippedThemeId,
+            streakRecoveryTokens = maxOf(primary.inventory.streakRecoveryTokens, secondary.inventory.streakRecoveryTokens),
+            xpBoosterCharges = maxOf(primary.inventory.xpBoosterCharges, secondary.inventory.xpBoosterCharges)
         )
+
+        val mergedPerks = (primary.perkRedemptions + secondary.perkRedemptions)
+            .groupBy { it.id }
+            .map { (_, items) ->
+                items.maxByOrNull { if (it.status != com.example.domain.rpg.WorkPerkStatus.PENDING) 1 else 0 } ?: items.first()
+            }
+            .sortedByDescending { it.requestedAtMillis }
+            .take(40)
 
         val mergedRepHistory = (primary.reputation.history + secondary.reputation.history)
             .distinctBy { it.id.ifBlank { "${it.createdAtMillis}_${it.reason}" } }
@@ -891,7 +958,11 @@ object LocalWorkspaceStore {
             avatarPresetId = primary.avatarPresetId.ifBlank { secondary.avatarPresetId },
             customAvatarUri = primary.customAvatarUri.ifBlank { secondary.customAvatarUri },
             avatarCoins = maxOf(primary.avatarCoins, secondary.avatarCoins),
-            unlockedAvatarIds = (primary.unlockedAvatarIds + secondary.unlockedAvatarIds).distinct()
+            unlockedAvatarIds = (primary.unlockedAvatarIds + secondary.unlockedAvatarIds).distinct(),
+            perkRedemptions = mergedPerks,
+            peerGiftsSentCount = maxOf(primary.peerGiftsSentCount, secondary.peerGiftsSentCount),
+            peerGiftsReceivedCount = maxOf(primary.peerGiftsReceivedCount, secondary.peerGiftsReceivedCount),
+            totemContributedCoins = maxOf(primary.totemContributedCoins, secondary.totemContributedCoins)
         )
     }
 
@@ -928,7 +999,8 @@ object LocalWorkspaceStore {
 
         return remote.copy(
             profiles = mergedProfiles,
-            transactions = mergedTransactions
+            transactions = mergedTransactions,
+            siteTotemPoolCoins = maxOf(local.siteTotemPoolCoins, remote.siteTotemPoolCoins)
         )
     }
 }

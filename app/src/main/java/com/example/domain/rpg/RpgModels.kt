@@ -10,6 +10,10 @@ enum class XpTransactionType(val code: String, val titleRu: String) {
     QUEST_REWARD("QUEST_REWARD", "Награда за квест"),
     ACHIEVEMENT_BONUS("ACHIEVEMENT_BONUS", "Бонус достижения"),
     AVATAR_PURCHASE("AVATAR_PURCHASE", "Покупка аватара"),
+    SHOP_PURCHASE("SHOP_PURCHASE", "Покупка в магазине"),
+    TEAM_GIFT("TEAM_GIFT", "Поддержка напарника"),
+    TOTEM_CONTRIBUTION("TOTEM_CONTRIBUTION", "Вклад в тотем участка"),
+    MYSTERY_BOX("MYSTERY_BOX", "Ящик ЗИП инженера"),
     REJECTION_PENALTY("REJECTION_PENALTY", "Штраф за возврат"),
     OVERDUE_PENALTY("OVERDUE_PENALTY", "Штраф за просрочку"),
     ROLLBACK_CANCELLATION("ROLLBACK_CANCELLATION", "Откат при отмене задачи"),
@@ -31,7 +35,7 @@ data class XpTransaction(
     val taskId: String = "",
     val taskTitle: String = "",
     val type: XpTransactionType,
-    val xpDelta: Int,
+    val xpDelta: Int = 0,
     val reputationDelta: Int = 0,
     val coinsDelta: Int = 0,
     val priorityAtCompletion: TaskPriority? = null,
@@ -352,7 +356,8 @@ data class InventoryItem(
     val descriptionRu: String,
     val category: InventoryItemCategory,
     val rarity: AchievementRarity,
-    val accentHexLong: Long
+    val accentHexLong: Long,
+    val priceCoins: Int = 0
 )
 
 data class UserInventory(
@@ -360,8 +365,164 @@ data class UserInventory(
     val equippedBadgeId: String? = null,
     val equippedFrameId: String? = null,
     val equippedTitleId: String? = null,
-    val streakRecoveryTokens: Int = 1
+    val equippedThemeId: String? = null,
+    val streakRecoveryTokens: Int = 1,
+    val xpBoosterCharges: Int = 0
 )
+
+enum class ShopConsumableType(
+    val code: String,
+    val titleRu: String,
+    val subtitleRu: String,
+    val emoji: String,
+    val priceCoins: Int,
+    val rarity: AchievementRarity,
+    val accentHex: Long
+) {
+    XP_BOOSTER_SHIFT(
+        code = "XP_BOOSTER_SHIFT",
+        titleRu = "Энерго-бустер смены (×1.5 XP)",
+        subtitleRu = "+3 заряда форсажа: следующие 3 задачи приносят +50% опыта (×1.5 XP)",
+        emoji = "⚡",
+        priceCoins = 80,
+        rarity = AchievementRarity.RARE,
+        accentHex = 0xFF2563EB
+    ),
+    STREAK_SHIELD(
+        code = "STREAK_SHIELD",
+        titleRu = "Жетон «Страховка серии»",
+        subtitleRu = "+1 жетон защиты серии (и мгновенное спасение серии, если она под угрозой)",
+        emoji = "🛡️",
+        priceCoins = 90,
+        rarity = AchievementRarity.RARE,
+        accentHex = 0xFFD97706
+    ),
+    REPUTATION_AMNESTY(
+        code = "REPUTATION_AMNESTY",
+        titleRu = "Амнистия «Чистый журнал»",
+        subtitleRu = "Снимает штраф репутации (+5 к индексу надёжности, вплоть до 100/100)",
+        emoji = "📜",
+        priceCoins = 120,
+        rarity = AchievementRarity.EPIC,
+        accentHex = 0xFF10B981
+    ),
+    FREE_SKILL_RESET(
+        code = "FREE_SKILL_RESET",
+        titleRu = "Свиток сброса навыков без штрафа",
+        subtitleRu = "Возвращает 100% вложенных очков SP без сезонного штрафа -1 SP",
+        emoji = "🔄",
+        priceCoins = 150,
+        rarity = AchievementRarity.EPIC,
+        accentHex = 0xFF0284C7
+    ),
+    EXTRA_SKILL_POINT(
+        code = "EXTRA_SKILL_POINT",
+        titleRu = "Дополнительное очко навыка (+1 SP)",
+        subtitleRu = "Мгновенно добавляет +1 SP для прокачки дерева навыков",
+        emoji = "🧠",
+        priceCoins = 250,
+        rarity = AchievementRarity.LEGENDARY,
+        accentHex = 0xFF7C3AED
+    );
+
+    companion object {
+        fun fromCode(code: String): ShopConsumableType? =
+            entries.firstOrNull { it.code.equals(code, ignoreCase = true) }
+    }
+}
+
+enum class WorkPerkType(
+    val code: String,
+    val titleRu: String,
+    val descriptionRu: String,
+    val emoji: String,
+    val priceCoins: Int,
+    val rarity: AchievementRarity,
+    val accentHex: Long
+) {
+    ROUTE_CHOICE(
+        code = "ROUTE_CHOICE",
+        titleRu = "Право выбора задачи / маршрута обхода",
+        descriptionRu = "Приоритетный выбор планового наряда или объекта обхода на смене",
+        emoji = "🧭",
+        priceCoins = 300,
+        rarity = AchievementRarity.RARE,
+        accentHex = 0xFF0284C7
+    ),
+    LUNCH_BONUS(
+        code = "LUNCH_BONUS",
+        titleRu = "+30 мин к перерыву / пятничной планёрке",
+        descriptionRu = "Разовая согласованная с руководителем привилегия в безаварийную смену",
+        emoji = "☕",
+        priceCoins = 450,
+        rarity = AchievementRarity.EPIC,
+        accentHex = 0xFFD97706
+    ),
+    PREMIUM_TOOL_SIZ(
+        code = "PREMIUM_TOOL_SIZ",
+        titleRu = "Обновление инструмента / СИЗ вне очереди",
+        descriptionRu = "Заявка на выдачу мультиметра, органайзера, фонаря или набора из резерва участка",
+        emoji = "🧰",
+        priceCoins = 800,
+        rarity = AchievementRarity.EPIC,
+        accentHex = 0xFF2563EB
+    ),
+    VACATION_PRIORITY(
+        code = "VACATION_PRIORITY",
+        titleRu = "Приоритетный балл в графике отпусков",
+        descriptionRu = "Дополнительный весовой приоритет при согласовании дат отпуска или отгула",
+        emoji = "🏖️",
+        priceCoins = 1000,
+        rarity = AchievementRarity.LEGENDARY,
+        accentHex = 0xFF7C3AED
+    ),
+    QUARTER_BONUS_NOMINATION(
+        code = "QUARTER_BONUS_NOMINATION",
+        titleRu = "Кандидат на премию / Доску почёта ЛПДС",
+        descriptionRu = "Официальная отметка отличившегося сотрудника в сводном рапорте руководству",
+        emoji = "🏆",
+        priceCoins = 1500,
+        rarity = AchievementRarity.LEGENDARY,
+        accentHex = 0xFFDC2626
+    );
+
+    val subtitleRu: String
+        get() = descriptionRu
+
+    companion object {
+        fun fromCode(code: String): WorkPerkType? =
+            entries.firstOrNull { it.code.equals(code, ignoreCase = true) }
+    }
+}
+
+enum class WorkPerkStatus(val code: String, val titleRu: String) {
+    PENDING("PENDING", "На согласовании"),
+    APPROVED("APPROVED", "Согласовано"),
+    REJECTED("REJECTED", "Отклонено (возврат 💎)");
+
+    companion object {
+        fun fromCode(code: String): WorkPerkStatus =
+            entries.firstOrNull { it.code.equals(code, ignoreCase = true) } ?: PENDING
+    }
+}
+
+data class WorkPerkRedemption(
+    val id: String,
+    val perkType: WorkPerkType,
+    val employeeId: String,
+    val employeeName: String,
+    val priceCoins: Int = perkType.priceCoins,
+    val status: WorkPerkStatus = WorkPerkStatus.PENDING,
+    val requestedAtMillis: Long = System.currentTimeMillis(),
+    val reviewedByName: String = "",
+    val reviewedAtMillis: Long? = null,
+    val note: String = ""
+) {
+    val perkCode: String
+        get() = perkType.code
+    val perkTitleRu: String
+        get() = perkType.titleRu
+}
 
 data class ReputationEntry(
     val id: String,
@@ -428,6 +589,7 @@ data class LeaderboardEntry(
     val streakDays: Int,
     val equippedTitle: String = "",
     val equippedBadgeName: String = "",
+    val equippedThemeId: String = "",
     val privacy: LeaderboardPrivacy = LeaderboardPrivacy.SITE
 )
 
@@ -497,7 +659,11 @@ data class EmployeeRpgProfile(
     val avatarPresetId: String = "",
     val customAvatarUri: String = "",
     val avatarCoins: Int = 120,
-    val unlockedAvatarIds: List<String> = emptyList()
+    val unlockedAvatarIds: List<String> = emptyList(),
+    val perkRedemptions: List<WorkPerkRedemption> = emptyList(),
+    val peerGiftsSentCount: Int = 0,
+    val peerGiftsReceivedCount: Int = 0,
+    val totemContributedCoins: Int = 0
 )
 
 data class RpgWorkspaceState(
@@ -511,8 +677,16 @@ data class RpgWorkspaceState(
         isActive = true
     ),
     val profiles: Map<String, EmployeeRpgProfile> = emptyMap(),
-    val transactions: List<XpTransaction> = emptyList()
+    val transactions: List<XpTransaction> = emptyList(),
+    val siteTotemPoolCoins: Int = 450
 ) {
+    companion object {
+        const val SITE_TOTEM_TARGET_COINS = 2000
+    }
+
+    val isSiteTotemActive: Boolean
+        get() = siteTotemPoolCoins >= SITE_TOTEM_TARGET_COINS
+
     fun profileForEmployee(employee: com.example.data.model.CorporateEmployee): EmployeeRpgProfile {
         val canonicalId = com.example.data.model.SiteMemberDocument.canonicalMemberId(employee.id, employee.email)
         val normId = employee.id.trim().replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
@@ -523,7 +697,7 @@ data class RpgWorkspaceState(
         if (candidates.isEmpty()) return EmployeeRpgProfile(employeeId = canonicalId.ifBlank { employee.id })
         val best = candidates.maxByOrNull {
             it.totalXp + it.skillPointsSpent * 100 + it.achievements.size * 50 + it.questProgress.size * 10 +
-                it.unlockedAvatarIds.size * 25 +
+                it.unlockedAvatarIds.size * 25 + it.perkRedemptions.size * 30 +
                 (if (it.customAvatarUri.isNotBlank() || it.avatarPresetId.isNotBlank()) 5 else 0)
         }!!
         val resolvedPreset = best.avatarPresetId.ifBlank {
@@ -533,13 +707,15 @@ data class RpgWorkspaceState(
             candidates.firstOrNull { it.customAvatarUri.isNotBlank() }?.customAvatarUri.orEmpty()
         }
         val mergedUnlockedAvatars = candidates.flatMap { it.unlockedAvatarIds }.distinct()
+        val mergedRedemptions = candidates.flatMap { it.perkRedemptions }.distinctBy { it.id }
         val bestCoins = candidates.maxOfOrNull { it.avatarCoins } ?: best.avatarCoins
         return best.copy(
             employeeId = canonicalId.ifBlank { employee.id },
             avatarPresetId = resolvedPreset,
             customAvatarUri = resolvedCustomUri,
             avatarCoins = bestCoins,
-            unlockedAvatarIds = mergedUnlockedAvatars
+            unlockedAvatarIds = mergedUnlockedAvatars,
+            perkRedemptions = mergedRedemptions
         )
     }
 
@@ -553,7 +729,7 @@ data class RpgWorkspaceState(
         if (candidates.isEmpty()) return EmployeeRpgProfile(employeeId = canonicalId.ifBlank { rawId })
         val best = candidates.maxByOrNull {
             it.totalXp + it.skillPointsSpent * 100 + it.achievements.size * 50 + it.questProgress.size * 10 +
-                it.unlockedAvatarIds.size * 25 +
+                it.unlockedAvatarIds.size * 25 + it.perkRedemptions.size * 30 +
                 (if (it.customAvatarUri.isNotBlank() || it.avatarPresetId.isNotBlank()) 5 else 0)
         }!!
         val resolvedPreset = best.avatarPresetId.ifBlank {
@@ -563,13 +739,15 @@ data class RpgWorkspaceState(
             candidates.firstOrNull { it.customAvatarUri.isNotBlank() }?.customAvatarUri.orEmpty()
         }
         val mergedUnlockedAvatars = candidates.flatMap { it.unlockedAvatarIds }.distinct()
+        val mergedRedemptions = candidates.flatMap { it.perkRedemptions }.distinctBy { it.id }
         val bestCoins = candidates.maxOfOrNull { it.avatarCoins } ?: best.avatarCoins
         return best.copy(
             employeeId = canonicalId.ifBlank { rawId },
             avatarPresetId = resolvedPreset,
             customAvatarUri = resolvedCustomUri,
             avatarCoins = bestCoins,
-            unlockedAvatarIds = mergedUnlockedAvatars
+            unlockedAvatarIds = mergedUnlockedAvatars,
+            perkRedemptions = mergedRedemptions
         )
     }
 }

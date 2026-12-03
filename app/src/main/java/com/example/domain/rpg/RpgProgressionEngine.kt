@@ -462,6 +462,97 @@ object RpgProgressionEngine {
             category = InventoryItemCategory.BADGE,
             rarity = AchievementRarity.LEGENDARY,
             accentHexLong = 0xFFD97706
+        ),
+        // Покупаемые в Магазине за 💎 кристаллы рамки, титулы, штампы и темы
+        InventoryItem(
+            id = "item_frame_arc_6kv",
+            nameRu = "Электрическая дуга 6 кВ",
+            descriptionRu = "Неоновая рамка высоковольтного разряда вокруг 3D-аватара",
+            category = InventoryItemCategory.AVATAR_FRAME,
+            rarity = AchievementRarity.RARE,
+            accentHexLong = 0xFF38BDF8,
+            priceCoins = 140
+        ),
+        InventoryItem(
+            id = "item_frame_flange_gold",
+            nameRu = "Золотой фланец ВД",
+            descriptionRu = "Массивная 3D-рамка высокого давления с болтами М36",
+            category = InventoryItemCategory.AVATAR_FRAME,
+            rarity = AchievementRarity.EPIC,
+            accentHexLong = 0xFFF59E0B,
+            priceCoins = 180
+        ),
+        InventoryItem(
+            id = "item_frame_scada_plasma",
+            nameRu = "Плазменный контур SCADA",
+            descriptionRu = "Кибер-рамка оператора АСУТП с телеметрическим свечением",
+            category = InventoryItemCategory.AVATAR_FRAME,
+            rarity = AchievementRarity.EPIC,
+            accentHexLong = 0xFFA855F7,
+            priceCoins = 220
+        ),
+        InventoryItem(
+            id = "item_frame_arctic_shield",
+            nameRu = "Ледяной щит Заполярья",
+            descriptionRu = "Кристаллическая рамка ветерана зимних обходов в -40°C",
+            category = InventoryItemCategory.AVATAR_FRAME,
+            rarity = AchievementRarity.LEGENDARY,
+            accentHexLong = 0xFF06B6D4,
+            priceCoins = 260
+        ),
+        InventoryItem(
+            id = "item_title_metran_keeper",
+            nameRu = "Хранитель Метранов",
+            descriptionRu = "Почётный титул мастера токовых петель 4–20 мА",
+            category = InventoryItemCategory.TITLE,
+            rarity = AchievementRarity.RARE,
+            accentHexLong = 0xFF10B981,
+            priceCoins = 110
+        ),
+        InventoryItem(
+            id = "item_title_ppr_legend",
+            nameRu = "Легенда ППР",
+            descriptionRu = "Титул специалиста, закрывающего плановый ремонт раньше графика",
+            category = InventoryItemCategory.TITLE,
+            rarity = AchievementRarity.RARE,
+            accentHexLong = 0xFF3B82F6,
+            priceCoins = 130
+        ),
+        InventoryItem(
+            id = "item_title_technadzor_proof",
+            nameRu = "Неприкасаемый для Технадзора",
+            descriptionRu = "Эпический титул за идеальные наряды-допуски и журналы",
+            category = InventoryItemCategory.TITLE,
+            rarity = AchievementRarity.EPIC,
+            accentHexLong = 0xFFEC4899,
+            priceCoins = 150
+        ),
+        InventoryItem(
+            id = "item_title_zero_accident_titan",
+            nameRu = "Безаварийный титан",
+            descriptionRu = "Легендарный титул за нулевой простой оборудования участка",
+            category = InventoryItemCategory.TITLE,
+            rarity = AchievementRarity.LEGENDARY,
+            accentHexLong = 0xFFEAB308,
+            priceCoins = 240
+        ),
+        InventoryItem(
+            id = "item_badge_gost_stamp",
+            nameRu = "Штамп: Сдано по ГОСТу",
+            descriptionRu = "Личный золотой штамп качества на фотоотчётах с 1-го предъявления",
+            category = InventoryItemCategory.BADGE,
+            rarity = AchievementRarity.EPIC,
+            accentHexLong = 0xFF14B8A6,
+            priceCoins = 140
+        ),
+        InventoryItem(
+            id = "item_theme_gold_leader",
+            nameRu = "Золотая плашка Рейтинга",
+            descriptionRu = "Выделяет вашу карточку в общем Рейтинге участка золотым свечением",
+            category = InventoryItemCategory.THEME,
+            rarity = AchievementRarity.LEGENDARY,
+            accentHexLong = 0xFFF59E0B,
+            priceCoins = 200
         )
     )
 
@@ -772,7 +863,8 @@ object RpgProgressionEngine {
         isOverdue: Boolean = false,
         wasRejectedBefore: Boolean = false,
         isMultiAssignee: Boolean = false,
-        includeApprovalBonus: Boolean = true
+        includeApprovalBonus: Boolean = true,
+        siteTotemActive: Boolean = false
     ): Pair<Int, String> {
         val rule = config.ruleFor(priority)
         val rawBase = rule.baseXp + if (includeApprovalBonus) rule.approvalBonusXp else 0
@@ -819,7 +911,21 @@ object RpgProgressionEngine {
         val prestigeMult = 1.0 + profile.prestige.permanentXpMultiplierBonus
         if (prestigeMult > 1.0) tags.add("Престиж ×${String.format(java.util.Locale.US, "%.2f", prestigeMult)}")
 
-        val totalXp = (rawBase * modifierFactor * streakMult * skillMult * prestigeMult)
+        val boosterMult = if (profile.inventory.xpBoosterCharges > 0) {
+            tags.add("Энерго-бустер ×1.5")
+            1.5
+        } else {
+            1.0
+        }
+
+        val totemMult = if (siteTotemActive) {
+            tags.add("Тотем участка +15%")
+            1.15
+        } else {
+            1.0
+        }
+
+        val totalXp = (rawBase * modifierFactor * streakMult * skillMult * prestigeMult * boosterMult * totemMult)
             .roundToInt()
             .coerceAtLeast(0)
         return totalXp to tags.joinToString(" • ")
@@ -846,7 +952,8 @@ object RpgProgressionEngine {
             isOverdue = isOverdue,
             wasRejectedBefore = !task.rejectionReason.isNullOrBlank(),
             isMultiAssignee = task.allAssigneeIds.size > 1,
-            includeApprovalBonus = true
+            includeApprovalBonus = true,
+            siteTotemActive = state.isSiteTotemActive
         ).first
     }
 
@@ -1033,6 +1140,7 @@ object RpgProgressionEngine {
                 val profile = working.profiles.getValue(emp.id)
                 val oldLevel = resolveUserLevel(profile.totalXp, working.config).level
 
+                val hadBooster = profile.inventory.xpBoosterCharges > 0
                 val (xpEarned, multSummary) = calculateTaskXpBreakdown(
                     priority = effectivePriority,
                     config = working.config,
@@ -1043,7 +1151,8 @@ object RpgProgressionEngine {
                     isOverdue = isOverdue,
                     wasRejectedBefore = wasRejected,
                     isMultiAssignee = isMulti,
-                    includeApprovalBonus = isApprovalStep || !task.requiresApproval
+                    includeApprovalBonus = isApprovalStep || !task.requiresApproval,
+                    siteTotemActive = working.isSiteTotemActive
                 )
 
                 val (coinsEarned, dropChancePct) = rollTaskCoinDrop(
@@ -1114,7 +1223,18 @@ object RpgProgressionEngine {
 
                 working = working.copy(profiles = working.profiles + (emp.id to profileWithAutoSkills))
                 working = applyTransactionToProfile(working, emp.id, tx)
-                val afterTxProfile = working.profiles.getValue(emp.id).copy(streak = updatedStreak)
+                val postTxProf = working.profiles.getValue(emp.id)
+                val nextInv = if (hadBooster) {
+                    postTxProf.inventory.copy(
+                        xpBoosterCharges = (postTxProf.inventory.xpBoosterCharges - 1).coerceAtLeast(0)
+                    )
+                } else {
+                    postTxProf.inventory
+                }
+                val afterTxProfile = postTxProf.copy(
+                    streak = updatedStreak,
+                    inventory = nextInv
+                )
                 working = working.copy(profiles = working.profiles + (emp.id to afterTxProfile))
 
                 // Update Quests (anti-fraud: track countedTaskIds per periodKey)
@@ -1545,7 +1665,9 @@ object RpgProgressionEngine {
             InventoryItemCategory.TITLE -> profile.inventory.copy(
                 equippedTitleId = if (profile.inventory.equippedTitleId == itemId) null else itemId
             )
-            InventoryItemCategory.THEME -> profile.inventory
+            InventoryItemCategory.THEME -> profile.inventory.copy(
+                equippedThemeId = if (profile.inventory.equippedThemeId == itemId) null else itemId
+            )
         }
         return working.copy(profiles = working.profiles + (employeeId to profile.copy(inventory = nextInv)))
     }
@@ -2080,6 +2202,571 @@ object RpgProgressionEngine {
         )
     }
 
+    /**
+     * Покупка предмета инвентаря за 💎 кристаллы (рамки, титулы, штампы, золотая тема) или его экипировка, если уже открыт.
+     */
+    fun purchaseOrEquipInventoryItem(
+        state: RpgWorkspaceState,
+        employee: CorporateEmployee,
+        itemId: String
+    ): Result<Pair<RpgWorkspaceState, String>> {
+        val item = inventoryCatalog.firstOrNull { it.id == itemId }
+            ?: return Result.failure(IllegalArgumentException("Предмет не найден"))
+        var working = ensureProfile(state, employee.id, employee.email)
+        val profile = working.profileForEmployee(employee)
+
+        if (itemId in profile.inventory.ownedItemIds) {
+            working = equipInventoryItem(working, employee.id, itemId)
+            return Result.success(working to "Экипировка обновлена: «${item.nameRu}»")
+        }
+
+        if (item.priceCoins <= 0) {
+            return Result.failure(
+                IllegalStateException("Предмет «${item.nameRu}» открывается за выполнение достижений или квестов (${item.descriptionRu})")
+            )
+        }
+
+        if (profile.avatarCoins < item.priceCoins) {
+            val deficit = item.priceCoins - profile.avatarCoins
+            return Result.failure(
+                IllegalStateException("Недостаточно кристаллов для «${item.nameRu}»: нужно ${item.priceCoins} 💎 (не хватает $deficit 💎)")
+            )
+        }
+
+        val nextCoins = (profile.avatarCoins - item.priceCoins).coerceAtLeast(0)
+        val nextOwned = (profile.inventory.ownedItemIds + item.id).distinct()
+        val updatedInv = when (item.category) {
+            InventoryItemCategory.BADGE -> profile.inventory.copy(ownedItemIds = nextOwned, equippedBadgeId = item.id)
+            InventoryItemCategory.AVATAR_FRAME -> profile.inventory.copy(ownedItemIds = nextOwned, equippedFrameId = item.id)
+            InventoryItemCategory.TITLE -> profile.inventory.copy(ownedItemIds = nextOwned, equippedTitleId = item.id)
+            InventoryItemCategory.THEME -> profile.inventory.copy(ownedItemIds = nextOwned, equippedThemeId = item.id)
+        }
+        val updatedProfile = profile.copy(
+            avatarCoins = nextCoins,
+            inventory = updatedInv
+        )
+        working = working.copy(profiles = working.profiles + (employee.id to updatedProfile))
+        val tx = XpTransaction(
+            id = "xp_${System.currentTimeMillis()}_itembuy_${item.id.takeLast(6)}",
+            employeeId = employee.id,
+            employeeName = employee.shortName,
+            taskTitle = item.nameRu,
+            type = XpTransactionType.SHOP_PURCHASE,
+            coinsDelta = -item.priceCoins,
+            appliedMultipliersSummary = "${item.category.titleRu} • -${item.priceCoins} 💎",
+            reason = "Куплен и надет предмет «${item.nameRu}» за ${item.priceCoins} 💎",
+            actorId = employee.id,
+            actorName = employee.shortName
+        )
+        working = working.copy(transactions = (listOf(tx) + working.transactions).take(400))
+        return Result.success(
+            working to "Куплен и надет предмет «${item.nameRu}» (-${item.priceCoins} 💎, остаток: $nextCoins 💎)"
+        )
+    }
+
+    /**
+     * Покупка цифровых расходников, бустеров и страховок за 💎 кристаллы.
+     */
+    fun purchaseShopConsumable(
+        state: RpgWorkspaceState,
+        employee: CorporateEmployee,
+        consumable: ShopConsumableType
+    ): Result<Pair<RpgWorkspaceState, String>> {
+        var working = ensureProfile(state, employee.id, employee.email)
+        val profile = working.profileForEmployee(employee)
+        val price = consumable.priceCoins
+
+        if (profile.avatarCoins < price) {
+            val deficit = price - profile.avatarCoins
+            return Result.failure(
+                IllegalStateException("Недостаточно кристаллов для «${consumable.titleRu}»: нужно $price 💎 (не хватает $deficit 💎)")
+            )
+        }
+
+        if (consumable == ShopConsumableType.FREE_SKILL_RESET && profile.skillPointsSpent <= 0) {
+            return Result.failure(
+                IllegalStateException("У вас нет распределённых очков навыков (SP) для сброса")
+            )
+        }
+
+        val nextCoins = (profile.avatarCoins - price).coerceAtLeast(0)
+        val nowMillis = System.currentTimeMillis()
+
+        val (updatedProfile, effectText, repDelta) = when (consumable) {
+            ShopConsumableType.XP_BOOSTER_SHIFT -> {
+                val nextCharges = profile.inventory.xpBoosterCharges + 3
+                Triple(
+                    profile.copy(
+                        avatarCoins = nextCoins,
+                        inventory = profile.inventory.copy(xpBoosterCharges = nextCharges)
+                    ),
+                    "Активирован Энерго-бустер смены (×1.5 XP на 3 задачи, всего зарядов: $nextCharges)",
+                    0
+                )
+            }
+            ShopConsumableType.STREAK_SHIELD -> {
+                val rescuedNow = profile.streak.isAtRisk
+                val nextStreak = if (rescuedNow) profile.streak.copy(isAtRisk = false) else profile.streak
+                val nextTokens = if (rescuedNow) profile.inventory.streakRecoveryTokens else profile.inventory.streakRecoveryTokens + 1
+                val msg = if (rescuedNow) {
+                    "Серия из ${profile.streak.currentDays} дн. мгновенно спасена от сброса!"
+                } else {
+                    "Добавлен +1 жетон страховки серии (всего: $nextTokens шт.)"
+                }
+                Triple(
+                    profile.copy(
+                        avatarCoins = nextCoins,
+                        streak = nextStreak,
+                        inventory = profile.inventory.copy(streakRecoveryTokens = nextTokens)
+                    ),
+                    msg,
+                    0
+                )
+            }
+            ShopConsumableType.REPUTATION_AMNESTY -> {
+                val oldScore = profile.reputation.score
+                val newScore = (oldScore + 5).coerceIn(0, 100)
+                val repEntry = ReputationEntry(
+                    id = "rep_amnesty_$nowMillis",
+                    delta = 5,
+                    resultingScore = newScore,
+                    reason = "Амнистия «Чистый журнал» (+5 к индексу репутации)",
+                    createdAtMillis = nowMillis
+                )
+                Triple(
+                    profile.copy(
+                        avatarCoins = nextCoins,
+                        reputation = profile.reputation.copy(
+                            score = newScore,
+                            history = (listOf(repEntry) + profile.reputation.history).take(30)
+                        )
+                    ),
+                    "Индекс репутации повышен до $newScore/100 (+5)",
+                    5
+                )
+            }
+            ShopConsumableType.FREE_SKILL_RESET -> {
+                val refundedSp = profile.skillPointsSpent
+                Triple(
+                    profile.copy(
+                        avatarCoins = nextCoins,
+                        skillPointsAvailable = profile.skillPointsAvailable + refundedSp,
+                        skillPointsSpent = 0,
+                        skills = emptyList()
+                    ),
+                    "Все навыки сброшены без штрафа! Возвращено $refundedSp SP",
+                    0
+                )
+            }
+            ShopConsumableType.EXTRA_SKILL_POINT -> {
+                val nextSp = profile.skillPointsAvailable + 1
+                Triple(
+                    profile.copy(
+                        avatarCoins = nextCoins,
+                        skillPointsAvailable = nextSp
+                    ),
+                    "Получено +1 дополнительное очко навыка (доступно: $nextSp SP)",
+                    0
+                )
+            }
+        }
+
+        val tx = XpTransaction(
+            id = "xp_${nowMillis}_cons_${consumable.name.take(6)}",
+            employeeId = employee.id,
+            employeeName = employee.shortName,
+            taskTitle = consumable.titleRu,
+            type = XpTransactionType.SHOP_PURCHASE,
+            xpDelta = 0,
+            reputationDelta = repDelta,
+            coinsDelta = -price,
+            appliedMultipliersSummary = "-$price 💎",
+            reason = "${consumable.titleRu}: $effectText",
+            actorId = employee.id,
+            actorName = employee.shortName,
+            createdAtMillis = nowMillis
+        )
+
+        working = working.copy(
+            profiles = working.profiles + (employee.id to updatedProfile),
+            transactions = (listOf(tx) + working.transactions).take(400)
+        )
+        return Result.success(working to "$effectText (-$price 💎, остаток: $nextCoins 💎)")
+    }
+
+    /**
+     * Покупка купона реальной производственной привилегии («Биржа бонусов участка»).
+     */
+    fun redeemWorkPerk(
+        state: RpgWorkspaceState,
+        employee: CorporateEmployee,
+        perk: WorkPerkType
+    ): Result<Pair<RpgWorkspaceState, String>> {
+        var working = ensureProfile(state, employee.id, employee.email)
+        val profile = working.profileForEmployee(employee)
+        val price = perk.priceCoins
+
+        if (profile.avatarCoins < price) {
+            val deficit = price - profile.avatarCoins
+            return Result.failure(
+                IllegalStateException("Недостаточно кристаллов для «${perk.titleRu}»: нужно $price 💎 (не хватает $deficit 💎)")
+            )
+        }
+
+        val nowMillis = System.currentTimeMillis()
+        val nextCoins = (profile.avatarCoins - price).coerceAtLeast(0)
+        val coupon = WorkPerkRedemption(
+            id = "perk_${nowMillis}_${(100..999).random()}",
+            employeeId = employee.id,
+            employeeName = employee.fullName,
+            perkType = perk,
+            priceCoins = price,
+            status = WorkPerkStatus.PENDING,
+            requestedAtMillis = nowMillis
+        )
+        val updatedProfile = profile.copy(
+            avatarCoins = nextCoins,
+            perkRedemptions = (listOf(coupon) + profile.perkRedemptions).take(40)
+        )
+        val tx = XpTransaction(
+            id = "xp_${nowMillis}_perk_${perk.name.take(6)}",
+            employeeId = employee.id,
+            employeeName = employee.shortName,
+            taskTitle = perk.titleRu,
+            type = XpTransactionType.SHOP_PURCHASE,
+            coinsDelta = -price,
+            appliedMultipliersSummary = "Купон участка • -$price 💎",
+            reason = "Оформлена заявка на привилегию «${perk.titleRu}»",
+            actorId = employee.id,
+            actorName = employee.shortName,
+            createdAtMillis = nowMillis
+        )
+        working = working.copy(
+            profiles = working.profiles + (employee.id to updatedProfile),
+            transactions = (listOf(tx) + working.transactions).take(400)
+        )
+        return Result.success(
+            working to "Заявка на «${perk.titleRu}» отправлена руководителю на согласование (-$price 💎)"
+        )
+    }
+
+    /**
+     * Согласование или отклонение (с полным возвратом 💎 кристаллов) купона производственной привилегии руководителем/ИТР.
+     */
+    fun reviewWorkPerkRedemption(
+        state: RpgWorkspaceState,
+        reviewer: CorporateEmployee,
+        targetEmployeeId: String,
+        redemptionId: String,
+        approve: Boolean,
+        note: String = ""
+    ): Result<Pair<RpgWorkspaceState, String>> {
+        if (!reviewer.role.isSupervisor) {
+            return Result.failure(IllegalAccessException("Согласование производственных купонов доступно ИТР и Руководителю"))
+        }
+        var working = ensureProfile(state, targetEmployeeId)
+        val profile = working.profiles.getValue(targetEmployeeId)
+        val targetRedemption = profile.perkRedemptions.firstOrNull { it.id == redemptionId }
+            ?: return Result.failure(IllegalArgumentException("Купон привилегии не найден"))
+
+        if (targetRedemption.status != WorkPerkStatus.PENDING) {
+            return Result.failure(IllegalStateException("Купон уже обработан (${targetRedemption.status.titleRu})"))
+        }
+
+        val nowMillis = System.currentTimeMillis()
+        val nextStatus = if (approve) WorkPerkStatus.APPROVED else WorkPerkStatus.REJECTED
+        val updatedRedemption = targetRedemption.copy(
+            status = nextStatus,
+            reviewedByName = reviewer.shortName,
+            reviewedAtMillis = nowMillis,
+            note = note.trim()
+        )
+        val updatedList = profile.perkRedemptions.map { if (it.id == redemptionId) updatedRedemption else it }
+        val refundedCoins = if (approve) 0 else targetRedemption.priceCoins
+        val updatedProfile = profile.copy(
+            avatarCoins = (profile.avatarCoins + refundedCoins).coerceAtLeast(0),
+            perkRedemptions = updatedList
+        )
+
+        val tx = XpTransaction(
+            id = "xp_${nowMillis}_perkrvw_${redemptionId.takeLast(5)}",
+            employeeId = targetEmployeeId,
+            employeeName = targetRedemption.employeeName,
+            taskTitle = targetRedemption.perkType.titleRu,
+            type = XpTransactionType.SHOP_PURCHASE,
+            coinsDelta = refundedCoins,
+            appliedMultipliersSummary = nextStatus.titleRu + if (refundedCoins > 0) " • Возврат +$refundedCoins 💎" else "",
+            reason = if (approve) {
+                "Согласован купон «${targetRedemption.perkType.titleRu}» (${reviewer.shortName})"
+            } else {
+                "Отклонён купон «${targetRedemption.perkType.titleRu}» с возвратом $refundedCoins 💎 (${reviewer.shortName})"
+            },
+            actorId = reviewer.id,
+            actorName = reviewer.shortName,
+            createdAtMillis = nowMillis
+        )
+
+        working = working.copy(
+            profiles = working.profiles + (targetEmployeeId to updatedProfile),
+            transactions = (listOf(tx) + working.transactions).take(400)
+        )
+        val banner = if (approve) {
+            "Купон «${targetRedemption.perkType.titleRu}» для ${targetRedemption.employeeName} согласован!"
+        } else {
+            "Купон отклонён, сотруднику возвращено ${targetRedemption.priceCoins} 💎"
+        }
+        return Result.success(working to banner)
+    }
+
+    /**
+     * Командное взаимодействие «Поддержка напарника» (50 💎):
+     * Отправитель тратит 50 💎, коллега получает +30 XP, +2 к репутации и +15 💎.
+     */
+    fun sendPeerSupportGift(
+        state: RpgWorkspaceState,
+        sender: CorporateEmployee,
+        recipient: CorporateEmployee,
+        message: String = "Респект за помощь на смене!"
+    ): Result<Pair<RpgWorkspaceState, String>> {
+        if (sender.id == recipient.id) {
+            return Result.failure(IllegalArgumentException("Выберите коллегу для отправки подарка"))
+        }
+        val cost = 50
+        var working = ensureProfile(ensureProfile(state, sender.id, sender.email), recipient.id, recipient.email)
+        val senderProfile = working.profileForEmployee(sender)
+        if (senderProfile.avatarCoins < cost) {
+            return Result.failure(
+                IllegalStateException("Недостаточно кристаллов для поддержки напарника: нужно $cost 💎 (баланс: ${senderProfile.avatarCoins} 💎)")
+            )
+        }
+
+        val nowMillis = System.currentTimeMillis()
+        val updatedSender = senderProfile.copy(
+            avatarCoins = (senderProfile.avatarCoins - cost).coerceAtLeast(0),
+            peerGiftsSentCount = senderProfile.peerGiftsSentCount + 1
+        )
+        working = working.copy(profiles = working.profiles + (sender.id to updatedSender))
+
+        val senderTx = XpTransaction(
+            id = "xp_${nowMillis}_giftsend_${recipient.id.take(5)}",
+            employeeId = sender.id,
+            employeeName = sender.shortName,
+            taskTitle = "Поддержка: ${recipient.shortName}",
+            type = XpTransactionType.TEAM_GIFT,
+            xpDelta = 10,
+            reputationDelta = 1,
+            coinsDelta = 0,
+            appliedMultipliersSummary = "Командный дух • -$cost 💎",
+            reason = "Отправлен кофе и респект коллеге ${recipient.shortName}: «$message»",
+            actorId = sender.id,
+            actorName = sender.shortName,
+            createdAtMillis = nowMillis
+        )
+        working = applyTransactionToProfile(working, sender.id, senderTx)
+
+        val recipientBefore = working.profiles.getValue(recipient.id)
+        val oldRecipientLevel = resolveUserLevel(recipientBefore.totalXp, working.config).level
+        val recipientTx = XpTransaction(
+            id = "xp_${nowMillis}_giftrecv_${sender.id.take(5)}",
+            employeeId = recipient.id,
+            employeeName = recipient.shortName,
+            taskTitle = "Подарок от ${sender.shortName}",
+            type = XpTransactionType.TEAM_GIFT,
+            xpDelta = 30,
+            reputationDelta = 2,
+            coinsDelta = 15,
+            appliedMultipliersSummary = "Поддержка напарника +30 XP • +15 💎",
+            reason = "Респект на смене от ${sender.shortName}: «$message»",
+            actorId = sender.id,
+            actorName = sender.shortName,
+            createdAtMillis = nowMillis
+        )
+        working = applyTransactionToProfile(working, recipient.id, recipientTx)
+        val recipientAfter = working.profiles.getValue(recipient.id)
+        val newRecipientLevel = resolveUserLevel(recipientAfter.totalXp, working.config).level
+        val gainedSp = (newRecipientLevel - oldRecipientLevel).coerceAtLeast(0)
+        val updatedRecipient = recipientAfter.copy(
+            peerGiftsReceivedCount = recipientAfter.peerGiftsReceivedCount + 1,
+            skillPointsAvailable = recipientAfter.skillPointsAvailable + gainedSp
+        )
+        working = working.copy(profiles = working.profiles + (recipient.id to updatedRecipient))
+
+        return Result.success(
+            working to "Отправлена поддержка для ${recipient.shortName} (+30 XP, +2 репутации и +15 💎 коллеге; вам +10 XP)!"
+        )
+    }
+
+    /**
+     * Вклад в «Бригадный тотем участка» (шаг 100 💎, цель 2000 💎).
+     * Даёт сотруднику +15 XP и +1 к репутации сразу, а при достижении 2000 💎 включает +15% XP всему участку.
+     */
+    fun contributeToSiteTotem(
+        state: RpgWorkspaceState,
+        employee: CorporateEmployee,
+        amountCoins: Int = 100
+    ): Result<Pair<RpgWorkspaceState, String>> {
+        val cleanAmount = amountCoins.coerceAtLeast(50)
+        var working = ensureProfile(state, employee.id, employee.email)
+        val profile = working.profileForEmployee(employee)
+        if (profile.avatarCoins < cleanAmount) {
+            return Result.failure(
+                IllegalStateException("Недостаточно кристаллов для вклада в Тотем участка: нужно $cleanAmount 💎 (баланс: ${profile.avatarCoins} 💎)")
+            )
+        }
+
+        val nowMillis = System.currentTimeMillis()
+        val oldLevel = resolveUserLevel(profile.totalXp, working.config).level
+        val nextPool = working.siteTotemPoolCoins + cleanAmount
+        val updatedProfile = profile.copy(
+            totemContributedCoins = profile.totemContributedCoins + cleanAmount
+        )
+        working = working.copy(
+            siteTotemPoolCoins = nextPool,
+            profiles = working.profiles + (employee.id to updatedProfile)
+        )
+        val tx = XpTransaction(
+            id = "xp_${nowMillis}_totem_${employee.id.take(5)}",
+            employeeId = employee.id,
+            employeeName = employee.shortName,
+            taskTitle = "Бригадный тотем участка",
+            type = XpTransactionType.TOTEM_CONTRIBUTION,
+            xpDelta = 15,
+            reputationDelta = 1,
+            coinsDelta = -cleanAmount,
+            appliedMultipliersSummary = "Пул участка: $nextPool/${RpgWorkspaceState.SITE_TOTEM_TARGET_COINS} 💎",
+            reason = "Вклад $cleanAmount 💎 в Бригадный тотем участка",
+            actorId = employee.id,
+            actorName = employee.shortName,
+            createdAtMillis = nowMillis
+        )
+        working = applyTransactionToProfile(working, employee.id, tx)
+        val afterProf = working.profiles.getValue(employee.id)
+        val newLevel = resolveUserLevel(afterProf.totalXp, working.config).level
+        if (newLevel > oldLevel) {
+            working = working.copy(
+                profiles = working.profiles + (employee.id to afterProf.copy(
+                    skillPointsAvailable = afterProf.skillPointsAvailable + (newLevel - oldLevel)
+                ))
+            )
+        }
+
+        val statusMsg = if (working.isSiteTotemActive) {
+            "Бригадный тотем участка АКТИВИРОВАН ($nextPool/${RpgWorkspaceState.SITE_TOTEM_TARGET_COINS} 💎)! Весь участок получает +15% XP!"
+        } else {
+            "Внесено $cleanAmount 💎 в Тотем участка ($nextPool/${RpgWorkspaceState.SITE_TOTEM_TARGET_COINS} 💎). Вам начислено +15 XP и +1 репутации!"
+        }
+        return Result.success(working to statusMsg)
+    }
+
+    /**
+     * «Ящик ЗИП инженера» (Кейс-рулетка за 100 💎):
+     * Гарантированный приз: редкий/эпический/легендарный 3D-аватар, рамка/титул/тема, +1 SP, бустеры или джекпот 180 💎.
+     */
+    fun openEngineerMysteryBox(
+        state: RpgWorkspaceState,
+        employee: CorporateEmployee,
+        deterministicSeed: String = ""
+    ): Result<Pair<RpgWorkspaceState, String>> {
+        val boxPrice = 100
+        var working = ensureProfile(state, employee.id, employee.email)
+        val profile = working.profileForEmployee(employee)
+        if (profile.avatarCoins < boxPrice) {
+            val deficit = boxPrice - profile.avatarCoins
+            return Result.failure(
+                IllegalStateException("Для открытия «Ящика ЗИП инженера» нужно $boxPrice 💎 (не хватает $deficit 💎)")
+            )
+        }
+
+        val nowMillis = System.currentTimeMillis()
+        val seedStr = deterministicSeed.ifBlank { "${employee.id}_${profile.avatarCoins}_${working.transactions.size}_$nowMillis" }
+        val roll = ((seedStr.hashCode() and 0x7FFFFFFF) % 100) + 1
+
+        val unownedAvatars = workAvatarCatalog.filter {
+            it.priceCoins >= 120 && !isAvatarUnlocked(employee, profile, it.id)
+        }
+        val unownedItems = inventoryCatalog.filter {
+            it.priceCoins > 0 && it.id !in profile.inventory.ownedItemIds
+        }
+
+        val nextCoinsBase = (profile.avatarCoins - boxPrice).coerceAtLeast(0)
+        var prizeDescription = ""
+        var netCoinsDelta = -boxPrice
+        var updatedProfile = profile.copy(avatarCoins = nextCoinsBase)
+
+        when {
+            roll <= 32 && unownedAvatars.isNotEmpty() -> {
+                val wonAvatar = unownedAvatars[(seedStr.reversed().hashCode() and 0x7FFFFFFF) % unownedAvatars.size]
+                updatedProfile = updatedProfile.copy(
+                    avatarPresetId = wonAvatar.id,
+                    customAvatarUri = "",
+                    unlockedAvatarIds = (updatedProfile.unlockedAvatarIds + wonAvatar.id).distinct()
+                )
+                prizeDescription = "Выпал 3D-аватар «${wonAvatar.titleRu}» (${wonAvatar.rarity.titleRu}, ценность ${wonAvatar.priceCoins} 💎)!"
+            }
+            roll <= 62 && unownedItems.isNotEmpty() -> {
+                val wonItem = unownedItems[(seedStr.reversed().hashCode() and 0x7FFFFFFF) % unownedItems.size]
+                val nextOwned = (updatedProfile.inventory.ownedItemIds + wonItem.id).distinct()
+                val nextInv = when (wonItem.category) {
+                    InventoryItemCategory.BADGE -> updatedProfile.inventory.copy(ownedItemIds = nextOwned, equippedBadgeId = wonItem.id)
+                    InventoryItemCategory.AVATAR_FRAME -> updatedProfile.inventory.copy(ownedItemIds = nextOwned, equippedFrameId = wonItem.id)
+                    InventoryItemCategory.TITLE -> updatedProfile.inventory.copy(ownedItemIds = nextOwned, equippedTitleId = wonItem.id)
+                    InventoryItemCategory.THEME -> updatedProfile.inventory.copy(ownedItemIds = nextOwned, equippedThemeId = wonItem.id)
+                }
+                updatedProfile = updatedProfile.copy(inventory = nextInv)
+                prizeDescription = "Выпал предмет «${wonItem.nameRu}» (${wonItem.category.titleRu}, ценность ${wonItem.priceCoins} 💎)!"
+            }
+            roll <= 78 -> {
+                updatedProfile = updatedProfile.copy(
+                    skillPointsAvailable = updatedProfile.skillPointsAvailable + 1,
+                    inventory = updatedProfile.inventory.copy(
+                        xpBoosterCharges = updatedProfile.inventory.xpBoosterCharges + 2
+                    )
+                )
+                prizeDescription = "Выпал редкий комплект: +1 Очко навыка (SP) и +2 заряда Энерго-бустера ×1.5 XP!"
+            }
+            roll <= 90 -> {
+                updatedProfile = updatedProfile.copy(
+                    inventory = updatedProfile.inventory.copy(
+                        xpBoosterCharges = updatedProfile.inventory.xpBoosterCharges + 3,
+                        streakRecoveryTokens = updatedProfile.inventory.streakRecoveryTokens + 1
+                    )
+                )
+                prizeDescription = "Выпал комплект смены: +3 заряда Энерго-бустера ×1.5 XP и +1 Жетон страховки серии!"
+            }
+            else -> {
+                val jackpot = 180
+                netCoinsDelta = jackpot - boxPrice
+                updatedProfile = updatedProfile.copy(
+                    avatarCoins = (nextCoinsBase + jackpot).coerceAtLeast(0)
+                )
+                prizeDescription = "Кристальный ДЖЕКПОТ ЗИПа: выпало +$jackpot 💎 (чистая прибыль +${jackpot - boxPrice} 💎)!"
+            }
+        }
+
+        val tx = XpTransaction(
+            id = "xp_${nowMillis}_zipbox_${(100..999).random()}",
+            employeeId = employee.id,
+            employeeName = employee.shortName,
+            taskTitle = "Ящик ЗИП инженера",
+            type = XpTransactionType.MYSTERY_BOX,
+            xpDelta = 5,
+            coinsDelta = netCoinsDelta,
+            appliedMultipliersSummary = "Рулетка ЗИП • +5 XP",
+            reason = "Открыт Ящик ЗИП инженера: $prizeDescription",
+            actorId = employee.id,
+            actorName = employee.shortName,
+            createdAtMillis = nowMillis
+        )
+        working = working.copy(
+            profiles = working.profiles + (employee.id to updatedProfile.copy(
+                totalXp = updatedProfile.totalXp + 5,
+                seasonXp = updatedProfile.seasonXp + 5
+            )),
+            transactions = (listOf(tx) + working.transactions).take(400)
+        )
+        return Result.success(working to "Ящик ЗИП открыт! $prizeDescription")
+    }
+
     fun setLeaderboardPrivacy(
         state: RpgWorkspaceState,
         employeeId: String,
@@ -2131,6 +2818,7 @@ object RpgProgressionEngine {
                 streakDays = prof.streak.currentDays,
                 equippedTitle = titleName,
                 equippedBadgeName = badgeName,
+                equippedThemeId = prof.inventory.equippedThemeId.orEmpty(),
                 privacy = prof.leaderboardPrivacy
             )
         }.sortedWith(

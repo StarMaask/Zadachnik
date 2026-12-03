@@ -130,10 +130,14 @@ import com.example.domain.rpg.QuestCadence
 import com.example.domain.rpg.RpgProgressionEngine
 import com.example.domain.rpg.RpgWorkspaceState
 import com.example.domain.rpg.ServiceSpecialization
+import com.example.domain.rpg.ShopConsumableType
 import com.example.domain.rpg.SkillBranch
 import com.example.domain.rpg.UserLevel
 import com.example.domain.rpg.UserStatus
 import com.example.domain.rpg.WorkAvatarPreset
+import com.example.domain.rpg.WorkPerkRedemption
+import com.example.domain.rpg.WorkPerkStatus
+import com.example.domain.rpg.WorkPerkType
 import com.example.domain.rpg.XpTransaction
 import java.io.File
 import java.io.FileOutputStream
@@ -1846,26 +1850,40 @@ fun EmployeeAvatarWithLevelBadge(
 }
 
 /**
- * Диалог выбора и покупки аватара за валюту (💎 Энерго-кристаллы), выпадающую за выполнение задач
- * в зависимости от их сложности, либо загрузки собственного фото через системный Photo Picker.
+ * Единый Магазин и Биржа бонусов участка за внутреннюю валюту (💎 Энерго-кристаллы):
+ * Вкладка 0: «3D-Аватары» (своё фото или 24 3D-образа)
+ * Вкладка 1: «Бустеры и ЗИП» (Ящик ЗИП инженера за 100 💎 + 5 цифровых расходников и страховок)
+ * Вкладка 2: «Привилегии» (Биржа реальных производственных купонов участка + согласование для ИТР/Руководителя)
+ * Вкладка 3: «Команда и Статус» (Бригадный тотем участка +15% XP, Кофе/респект напарнику за 50 💎, Рамки/Титулы/Темы)
  */
 @Composable
 fun WorkAvatarPickerDialog(
     employee: CorporateEmployee,
     profile: EmployeeRpgProfile,
+    rpgState: RpgWorkspaceState = RpgWorkspaceState(),
+    siteEmployees: List<CorporateEmployee> = emptyList(),
+    initialShopTab: Int = 0,
     onSelectAvatar: (avatarPresetId: String, customAvatarUri: String) -> Unit,
+    onBuyConsumable: (ShopConsumableType) -> Unit = {},
+    onBuyOrEquipItem: (String) -> Unit = {},
+    onRequestWorkPerk: (WorkPerkType) -> Unit = {},
+    onReviewWorkPerk: (targetEmployeeId: String, redemptionId: String, approve: Boolean) -> Unit = { _, _, _ -> },
+    onSendPeerGift: (CorporateEmployee) -> Unit = {},
+    onContributeSiteTotem: (Int) -> Unit = {},
+    onOpenMysteryBox: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
     val currentPreset = remember(employee.id, profile.avatarPresetId) {
         RpgProgressionEngine.resolveAvatarPresetForEmployee(employee, profile)
     }
-    val userLevel = remember(profile.totalXp) {
-        RpgProgressionEngine.resolveUserLevel(profile.totalXp, GamificationConfig()).level
+    val userLevel = remember(profile.totalXp, rpgState.config) {
+        RpgProgressionEngine.resolveUserLevel(profile.totalXp, rpgState.config).level
     }
     val userStatus = remember(employee.role, userLevel) {
         RpgProgressionEngine.resolveUserStatus(employee.role, userLevel)
     }
+    var selectedShopTab by remember(initialShopTab) { mutableIntStateOf(initialShopTab.coerceIn(0, 3)) }
     var showDropRatesHelp by remember { mutableStateOf(false) }
     var feedbackNotice by remember { mutableStateOf<String?>(null) }
 
@@ -1881,16 +1899,37 @@ fun WorkAvatarPickerDialog(
         }
     }
 
+    val shopTabTitles = listOf("3D-Аватары", "Бустеры и ЗИП", "Привилегии", "Команда и Статус")
+
+    val allPendingPerksForSupervisor = remember(rpgState.profiles, employee.role) {
+        if (!employee.role.isSupervisor) {
+            emptyList()
+        } else {
+            rpgState.profiles.values
+                .flatMap { p -> p.perkRedemptions }
+                .filter { it.status == WorkPerkStatus.PENDING }
+                .sortedByDescending { it.requestedAtMillis }
+        }
+    }
+
+    val purchasableCatalogItems = remember {
+        RpgProgressionEngine.inventoryCatalog.filter { it.priceCoins > 0 }
+    }
+
+    val colleaguesForGift = remember(siteEmployees, employee.id) {
+        siteEmployees.filter { it.id != employee.id }
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
         modifier = Modifier
             .fillMaxWidth(0.95f)
-            .padding(vertical = 12.dp),
+            .padding(vertical = 10.dp),
         title = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "Магазин и коллекция аватаров",
+                    text = "Магазин и Биржа бонусов (💎)",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
@@ -1926,7 +1965,7 @@ fun WorkAvatarPickerDialog(
                                         color = MaterialTheme.colorScheme.onPrimaryContainer
                                     )
                                     Text(
-                                        text = "Статус: ${userStatus.titleRu} (ур. $userLevel)",
+                                        text = "Статус: ${userStatus.titleRu} (ур. $userLevel) • Бустер: ${profile.inventory.xpBoosterCharges} зар.",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -1976,16 +2015,44 @@ fun WorkAvatarPickerDialog(
                     }
                 }
 
+                // Горизонтальные вкладки категорий магазина
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    shopTabTitles.forEachIndexed { idx, tabTitle ->
+                        FilterChip(
+                            selected = selectedShopTab == idx,
+                            onClick = {
+                                selectedShopTab = idx
+                                feedbackNotice = null
+                            },
+                            label = {
+                                Text(
+                                    text = tabTitle,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = if (selectedShopTab == idx) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            },
+                            modifier = Modifier.testTag("crystal_shop_tab_$idx")
+                        )
+                    }
+                }
+
                 feedbackNotice?.let { msg ->
                     Surface(
                         shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.errorContainer,
+                        color = MaterialTheme.colorScheme.secondaryContainer,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
                             text = msg,
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                         )
                     }
@@ -1996,220 +2063,770 @@ fun WorkAvatarPickerDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 510.dp),
+                    .heightIn(max = 520.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // Кнопки загрузки своего фото и сброса к образу
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Button(
-                        onClick = {
-                            photoPickerLauncher.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                            )
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("avatar_picker_upload_photo_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.AddAPhoto,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Своё фото", style = MaterialTheme.typography.labelLarge)
-                    }
-
-                    if (profile.customAvatarUri.isNotBlank()) {
-                        OutlinedButton(
-                            onClick = {
-                                onSelectAvatar(currentPreset.id, "")
-                            },
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("avatar_picker_clear_photo_button")
+                when (selectedShopTab) {
+                    0 -> {
+                        // ВКЛАДКА 0: 3D-АВАТАРЫ И СВОЁ ФОТО
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text("Убрать фото", style = MaterialTheme.typography.labelMedium)
-                        }
-                    }
-                }
+                            Button(
+                                onClick = {
+                                    photoPickerLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("avatar_picker_upload_photo_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.AddAPhoto,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Своё фото", style = MaterialTheme.typography.labelLarge)
+                            }
 
-                // Список 24 3D-стилизованных производственных аватаров
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f, fill = false),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    items(RpgProgressionEngine.workAvatarCatalog, key = { it.id }) { preset ->
-                        val isSelected = profile.customAvatarUri.isBlank() && currentPreset.id == preset.id
-                        val isUnlocked = RpgProgressionEngine.isAvatarUnlocked(employee, profile, preset.id)
-                        val canAfford = profile.avatarCoins >= preset.priceCoins
-                        val rarityColor = Color(preset.rarity.hexColor)
-
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = if (isSelected) {
-                                Color(preset.accentHex).copy(alpha = 0.16f)
-                            } else {
-                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-                            },
-                            border = BorderStroke(
-                                width = if (isSelected) 2.dp else 1.dp,
-                                color = when {
-                                    isSelected -> Color(preset.accentHex)
-                                    isUnlocked -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
-                                    else -> rarityColor.copy(alpha = 0.45f)
+                            if (profile.customAvatarUri.isNotBlank()) {
+                                OutlinedButton(
+                                    onClick = {
+                                        onSelectAvatar(currentPreset.id, "")
+                                    },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("avatar_picker_clear_photo_button")
+                                ) {
+                                    Text("Убрать фото", style = MaterialTheme.typography.labelMedium)
                                 }
-                            ),
+                            }
+                        }
+
+                        LazyColumn(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .clickable {
-                                    if (isUnlocked || canAfford) {
-                                        feedbackNotice = null
-                                        onSelectAvatar(preset.id, "")
-                                        onDismiss()
-                                    } else {
-                                        val deficit = (preset.priceCoins - profile.avatarCoins).coerceAtLeast(1)
-                                        feedbackNotice =
-                                            "Не хватает $deficit 💎 для покупки «${preset.titleRu}» (цена: ${preset.priceCoins} 💎). Выполняйте задания для дропа валюты!"
-                                    }
-                                }
-                                .testTag("avatar_preset_item_${preset.id}")
+                                .weight(1f, fill = false),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = Color(preset.bgHex),
-                                    border = BorderStroke(2.2.dp, Color(preset.accentHex)),
-                                    modifier = Modifier.size(64.dp)
-                                ) {
-                                    ModernWorkAvatarPortrait(
-                                        preset = preset,
-                                        role = employee.role,
-                                        level = userLevel,
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .clip(CircleShape)
-                                    )
-                                }
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    // Однострочный бейдж редкости и класса образа без слов "Аниме"/"Фэнтези" и без вертикального переноса
-                                    Surface(
-                                        shape = RoundedCornerShape(6.dp),
-                                        color = rarityColor.copy(alpha = 0.14f)
-                                    ) {
-                                        Text(
-                                            text = "${preset.rarity.titleRu} • ${preset.visualStyle.badgeRu}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = rarityColor,
-                                            maxLines = 1,
-                                            softWrap = false,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                                        )
-                                    }
-                                    // Полное название аватара
-                                    Text(
-                                        text = preset.titleRu,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Text(
-                                        text = preset.subtitleRu,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
+                            items(RpgProgressionEngine.workAvatarCatalog, key = { it.id }) { preset ->
+                                val isSelected = profile.customAvatarUri.isBlank() && currentPreset.id == preset.id
+                                val isUnlocked = RpgProgressionEngine.isAvatarUnlocked(employee, profile, preset.id)
+                                val canAfford = profile.avatarCoins >= preset.priceCoins
+                                val rarityColor = Color(preset.rarity.hexColor)
 
-                                // Статус справа: Надето / Открыто / Купить за кристаллы (без вертикального переноса букв)
-                                when {
-                                    isSelected -> {
-                                        Column(
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = if (isSelected) {
+                                        Color(preset.accentHex).copy(alpha = 0.16f)
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                                    },
+                                    border = BorderStroke(
+                                        width = if (isSelected) 2.dp else 1.dp,
+                                        color = when {
+                                            isSelected -> Color(preset.accentHex)
+                                            isUnlocked -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+                                            else -> rarityColor.copy(alpha = 0.45f)
+                                        }
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .clickable {
+                                            if (isUnlocked || canAfford) {
+                                                feedbackNotice = null
+                                                onSelectAvatar(preset.id, "")
+                                                onDismiss()
+                                            } else {
+                                                val deficit = (preset.priceCoins - profile.avatarCoins).coerceAtLeast(1)
+                                                feedbackNotice =
+                                                    "Не хватает $deficit 💎 для покупки «${preset.titleRu}» (цена: ${preset.priceCoins} 💎). Выполняйте задания для дропа валюты!"
+                                            }
+                                        }
+                                        .testTag("avatar_preset_item_${preset.id}")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = Color(preset.bgHex),
+                                            border = BorderStroke(2.2.dp, Color(preset.accentHex)),
+                                            modifier = Modifier.size(64.dp)
                                         ) {
-                                            Icon(
-                                                imageVector = Icons.Default.CheckCircle,
-                                                contentDescription = "Выбрано",
-                                                tint = Color(preset.accentHex),
-                                                modifier = Modifier.size(22.dp)
+                                            ModernWorkAvatarPortrait(
+                                                preset = preset,
+                                                role = employee.role,
+                                                level = userLevel,
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .clip(CircleShape)
+                                            )
+                                        }
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Surface(
+                                                shape = RoundedCornerShape(6.dp),
+                                                color = rarityColor.copy(alpha = 0.14f)
+                                            ) {
+                                                Text(
+                                                    text = "${preset.rarity.titleRu} • ${preset.visualStyle.badgeRu}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = rarityColor,
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                            Text(
+                                                text = preset.titleRu,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onSurface
                                             )
                                             Text(
-                                                text = "Надето",
+                                                text = preset.subtitleRu,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+
+                                        when {
+                                            isSelected -> {
+                                                Column(
+                                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.CheckCircle,
+                                                        contentDescription = "Выбрано",
+                                                        tint = Color(preset.accentHex),
+                                                        modifier = Modifier.size(22.dp)
+                                                    )
+                                                    Text(
+                                                        text = "Надето",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = Color(preset.accentHex),
+                                                        maxLines = 1,
+                                                        softWrap = false
+                                                    )
+                                                }
+                                            }
+
+                                            isUnlocked -> {
+                                                Surface(
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    color = MaterialTheme.colorScheme.secondaryContainer
+                                                ) {
+                                                    Text(
+                                                        text = "Выбрать",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                        maxLines = 1,
+                                                        softWrap = false,
+                                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                                    )
+                                                }
+                                            }
+
+                                            else -> {
+                                                Surface(
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    color = if (canAfford) {
+                                                        Color(preset.accentHex)
+                                                    } else {
+                                                        MaterialTheme.colorScheme.surfaceVariant
+                                                    },
+                                                    border = BorderStroke(
+                                                        1.dp,
+                                                        if (canAfford) Color(preset.accentHex) else MaterialTheme.colorScheme.outlineVariant
+                                                    )
+                                                ) {
+                                                    Column(
+                                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                                        horizontalAlignment = Alignment.CenterHorizontally
+                                                    ) {
+                                                        Text(
+                                                            text = "💎 ${preset.priceCoins}",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            fontWeight = FontWeight.ExtraBold,
+                                                            maxLines = 1,
+                                                            softWrap = false,
+                                                            color = if (canAfford) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                                                        )
+                                                        Text(
+                                                            text = if (canAfford) "Купить" else "Закрыто",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            maxLines = 1,
+                                                            softWrap = false,
+                                                            color = if (canAfford) Color.White.copy(alpha = 0.92f) else MaterialTheme.colorScheme.onSurfaceVariant
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    1 -> {
+                        // ВКЛАДКА 1: БУСТЕРЫ, СТРАХОВКИ И «ЯЩИК ЗИП ИНЖЕНЕРА» (РУЛЕТКА ЗА 100 💎)
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f, fill = false),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            item {
+                                val canOpenBox = profile.avatarCoins >= 100
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = Color(0xFF4C1D95).copy(alpha = 0.14f),
+                                    border = BorderStroke(1.5.dp, Color(0xFFA855F7)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            Text(text = "🧰", fontSize = 28.sp)
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = "Ящик ЗИП инженера (Кейс-рулетка)",
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.ExtraBold
+                                                )
+                                                Text(
+                                                    text = "Гарантированный приз: редкий/легендарный 3D-аватар (до 350 💎), 3D-рамка или титул, +1 SP, комплект бустеров ×1.5 XP или джекпот 180 💎!",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                        Button(
+                                            onClick = {
+                                                onOpenMysteryBox()
+                                                feedbackNotice = "Ящик ЗИП открыт! Проверьте уведомление сверху и баланс."
+                                            },
+                                            enabled = canOpenBox,
+                                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF7C3AED)),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = 46.dp)
+                                                .testTag("shop_open_mystery_box_button")
+                                        ) {
+                                            Text(
+                                                text = if (canOpenBox) "Открыть Ящик ЗИП за 100 💎" else "Нужно 100 💎 (не хватает ${100 - profile.avatarCoins} 💎)",
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            items(ShopConsumableType.entries, key = { it.code }) { cons ->
+                                val canAfford = profile.avatarCoins >= cons.priceCoins
+                                val currentCountLabel = when (cons) {
+                                    ShopConsumableType.XP_BOOSTER_SHIFT -> "Активно зарядов: ${profile.inventory.xpBoosterCharges}"
+                                    ShopConsumableType.STREAK_SHIELD -> "В запасе жетонов: ${profile.inventory.streakRecoveryTokens}"
+                                    ShopConsumableType.REPUTATION_AMNESTY -> "Текущая репутация: ${profile.reputation.score}/100"
+                                    ShopConsumableType.FREE_SKILL_RESET -> "Вложено очков: ${profile.skillPointsSpent} SP"
+                                    ShopConsumableType.EXTRA_SKILL_POINT -> "Доступно сейчас: ${profile.skillPointsAvailable} SP"
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Text(text = cons.emoji, fontSize = 26.sp)
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                                        ) {
+                                            Text(
+                                                text = cons.titleRu,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Text(
+                                                text = cons.subtitleRu,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            Text(
+                                                text = currentCountLabel,
                                                 style = MaterialTheme.typography.labelSmall,
-                                                fontWeight = FontWeight.Bold,
-                                                color = Color(preset.accentHex),
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                        Button(
+                                            onClick = {
+                                                onBuyConsumable(cons)
+                                                feedbackNotice = "Приобретено: «${cons.titleRu}» (-${cons.priceCoins} 💎)"
+                                            },
+                                            enabled = canAfford,
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                            modifier = Modifier
+                                                .heightIn(min = 42.dp)
+                                                .testTag("shop_buy_consumable_${cons.code}")
+                                        ) {
+                                            Text(
+                                                text = "💎 ${cons.priceCoins}",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.ExtraBold,
                                                 maxLines = 1,
                                                 softWrap = false
                                             )
                                         }
                                     }
+                                }
+                            }
+                        }
+                    }
 
-                                    isUnlocked -> {
-                                        Surface(
-                                            shape = RoundedCornerShape(10.dp),
-                                            color = MaterialTheme.colorScheme.secondaryContainer
+                    2 -> {
+                        // ВКЛАДКА 2: БИРЖА ПРОИЗВОДСТВЕННЫХ ПРИВИЛЕГИЙ УЧАСТКА + СОГЛАСОВАНИЕ КУПОНОВ
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f, fill = false),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            if (employee.role.isSupervisor && allPendingPerksForSupervisor.isNotEmpty()) {
+                                item {
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = Color(0xFFD97706).copy(alpha = 0.14f),
+                                        border = BorderStroke(1.2.dp, Color(0xFFD97706)),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(12.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
                                             Text(
-                                                text = "Выбрать",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontWeight = FontWeight.Bold,
-                                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                text = "Заявки сотрудников на согласование (${allPendingPerksForSupervisor.size}):",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = Color(0xFFB45309)
+                                            )
+                                            allPendingPerksForSupervisor.forEach { coupon ->
+                                                Surface(
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    color = MaterialTheme.colorScheme.surface,
+                                                    modifier = Modifier.fillMaxWidth()
+                                                ) {
+                                                    Column(
+                                                        modifier = Modifier.padding(10.dp),
+                                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                                    ) {
+                                                        Text(
+                                                            text = "${coupon.perkType.emoji} ${coupon.perkType.titleRu} (${coupon.priceCoins} 💎)",
+                                                            style = MaterialTheme.typography.bodyMedium,
+                                                            fontWeight = FontWeight.Bold
+                                                        )
+                                                        Text(
+                                                            text = "Сотрудник: ${coupon.employeeName}",
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                        )
+                                                        Row(
+                                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                            modifier = Modifier.fillMaxWidth()
+                                                        ) {
+                                                            Button(
+                                                                onClick = {
+                                                                    onReviewWorkPerk(coupon.employeeId, coupon.id, true)
+                                                                    feedbackNotice = "Купон согласован!"
+                                                                },
+                                                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF16A34A)),
+                                                                modifier = Modifier
+                                                                    .weight(1f)
+                                                                    .heightIn(min = 40.dp)
+                                                                    .testTag("approve_perk_${coupon.id}")
+                                                            ) {
+                                                                Text("Согласовать", style = MaterialTheme.typography.labelMedium)
+                                                            }
+                                                            OutlinedButton(
+                                                                onClick = {
+                                                                    onReviewWorkPerk(coupon.employeeId, coupon.id, false)
+                                                                    feedbackNotice = "Купон отклонён, сотруднику возвращено ${coupon.priceCoins} 💎"
+                                                                },
+                                                                modifier = Modifier
+                                                                    .weight(1f)
+                                                                    .heightIn(min = 40.dp)
+                                                                    .testTag("reject_perk_${coupon.id}")
+                                                            ) {
+                                                                Text("Вернуть 💎", style = MaterialTheme.typography.labelMedium)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            items(WorkPerkType.entries, key = { it.code }) { perk ->
+                                val canAfford = profile.avatarCoins >= perk.priceCoins
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Text(text = perk.emoji, fontSize = 26.sp)
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                                        ) {
+                                            Text(
+                                                text = perk.titleRu,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Text(
+                                                text = perk.subtitleRu,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Button(
+                                            onClick = {
+                                                onRequestWorkPerk(perk)
+                                                feedbackNotice = "Заявка на «${perk.titleRu}» оформлена (-${perk.priceCoins} 💎)"
+                                            },
+                                            enabled = canAfford,
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                            modifier = Modifier
+                                                .heightIn(min = 42.dp)
+                                                .testTag("shop_redeem_perk_${perk.code}")
+                                        ) {
+                                            Text(
+                                                text = "💎 ${perk.priceCoins}",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.ExtraBold,
                                                 maxLines = 1,
-                                                softWrap = false,
-                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                                softWrap = false
                                             )
                                         }
                                     }
+                                }
+                            }
 
-                                    else -> {
-                                        Surface(
-                                            shape = RoundedCornerShape(10.dp),
-                                            color = if (canAfford) {
-                                                Color(preset.accentHex)
-                                            } else {
-                                                MaterialTheme.colorScheme.surfaceVariant
-                                            },
-                                            border = BorderStroke(
-                                                1.dp,
-                                                if (canAfford) Color(preset.accentHex) else MaterialTheme.colorScheme.outlineVariant
-                                            )
+                            if (profile.perkRedemptions.isNotEmpty()) {
+                                item {
+                                    Text(
+                                        text = "Мои купоны привилегий (${profile.perkRedemptions.size}):",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(top = 6.dp)
+                                    )
+                                }
+                                items(profile.perkRedemptions, key = { it.id }) { coupon ->
+                                    val statusColor = when (coupon.status) {
+                                        WorkPerkStatus.APPROVED -> Color(0xFF16A34A)
+                                        WorkPerkStatus.REJECTED -> Color(0xFFDC2626)
+                                        WorkPerkStatus.PENDING -> Color(0xFFD97706)
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = statusColor.copy(alpha = 0.10f),
+                                        border = BorderStroke(1.dp, statusColor.copy(alpha = 0.45f)),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(10.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Column(
-                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                                horizontalAlignment = Alignment.CenterHorizontally
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = "${coupon.perkType.emoji} ${coupon.perkType.titleRu}",
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                                Text(
+                                                    text = coupon.status.titleRu +
+                                                        if (coupon.reviewedByName.isNotBlank()) " • ${coupon.reviewedByName}" else "",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = statusColor,
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+                                            }
+                                            Text(
+                                                text = "${coupon.priceCoins} 💎",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = statusColor
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    3 -> {
+                        // ВКЛАДКА 3: КОМАНДНЫЙ ТОТЕМ УЧАСТКА, ПОДДЕРЖКА НАПАРНИКА И ВИЗУАЛЬНЫЙ СТАТУС
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f, fill = false),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            // 1. Бригадный тотем участка
+                            item {
+                                val pool = rpgState.siteTotemPoolCoins
+                                val target = RpgWorkspaceState.SITE_TOTEM_TARGET_COINS
+                                val progress = (pool.toFloat() / target.toFloat()).coerceIn(0f, 1f)
+                                val isActive = rpgState.isSiteTotemActive
+                                val canContribute = profile.avatarCoins >= 100
+
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = if (isActive) {
+                                        Color(0xFF16A34A).copy(alpha = 0.14f)
+                                    } else {
+                                        Color(0xFFD97706).copy(alpha = 0.12f)
+                                    },
+                                    border = BorderStroke(
+                                        1.5.dp,
+                                        if (isActive) Color(0xFF16A34A) else Color(0xFFD97706)
+                                    ),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            Text(text = "🔥", fontSize = 26.sp)
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = if (isActive) {
+                                                        "Бригадный тотем АКТИВЕН (+15% XP участку!)"
+                                                    } else {
+                                                        "Бригадный тотем участка (+15% XP всем)"
+                                                    },
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.ExtraBold
+                                                )
+                                                Text(
+                                                    text = "Собрано бригадой: $pool / $target 💎 • Ваш вклад: ${profile.totemContributedCoins} 💎",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                        LinearProgressIndicator(
+                                            progress = { progress },
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(9.dp)
+                                                .clip(RoundedCornerShape(5.dp)),
+                                            color = if (isActive) Color(0xFF16A34A) else Color(0xFFD97706),
+                                            trackColor = MaterialTheme.colorScheme.surface
+                                        )
+                                        Button(
+                                            onClick = {
+                                                onContributeSiteTotem(100)
+                                                feedbackNotice = "Внесено 100 💎 в Тотем участка (+15 XP и +1 Репутации)!"
+                                            },
+                                            enabled = canContribute,
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = if (isActive) Color(0xFF16A34A) else Color(0xFFD97706)
+                                            ),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = 44.dp)
+                                                .testTag("shop_contribute_totem_button")
+                                        ) {
+                                            Text(
+                                                text = "Внести 100 💎 в Тотем (+15 XP, +1 Реп.)",
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            // 2. Поддержка напарника («Кофе и респект на смене» за 50 💎)
+                            if (colleaguesForGift.isNotEmpty()) {
+                                item {
+                                    Text(
+                                        text = "Поддержка напарника (50 💎 → коллеге +30 XP, +2 Реп. и +15 💎):",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                items(colleaguesForGift.take(8), key = { "gift_${it.id}" }) { colleague ->
+                                    val canGift = profile.avatarCoins >= 50
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            Text(text = "☕", fontSize = 22.sp)
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = colleague.shortName,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                                Text(
+                                                    text = CorporateSeedData.sanitizePositionName(colleague.position, colleague.role),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                            Button(
+                                                onClick = {
+                                                    onSendPeerGift(colleague)
+                                                    feedbackNotice = "Отправлена поддержка для ${colleague.shortName} (-50 💎)!"
+                                                },
+                                                enabled = canGift,
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                                modifier = Modifier
+                                                    .heightIn(min = 38.dp)
+                                                    .testTag("shop_peer_gift_${colleague.id}")
                                             ) {
                                                 Text(
-                                                    text = "💎 ${preset.priceCoins}",
+                                                    text = "☕ 50 💎",
                                                     style = MaterialTheme.typography.labelSmall,
                                                     fontWeight = FontWeight.ExtraBold,
                                                     maxLines = 1,
-                                                    softWrap = false,
-                                                    color = if (canAfford) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
-                                                Text(
-                                                    text = if (canAfford) "Купить" else "Закрыто",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    maxLines = 1,
-                                                    softWrap = false,
-                                                    color = if (canAfford) Color.White.copy(alpha = 0.92f) else MaterialTheme.colorScheme.onSurfaceVariant
+                                                    softWrap = false
                                                 )
                                             }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // 3. Визуальный статус за кристаллы (3D-рамки, титулы, штамп ГОСТ, Золотая плашка Рейтинга)
+                            item {
+                                Text(
+                                    text = "Статусные 3D-рамки, Титулы, Штамп ГОСТ и Золотая плашка:",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(top = 4.dp)
+                                )
+                            }
+                            items(purchasableCatalogItems, key = { "shop_item_${it.id}" }) { item ->
+                                val owned = item.id in profile.inventory.ownedItemIds
+                                val equipped = when (item.category) {
+                                    InventoryItemCategory.BADGE -> profile.inventory.equippedBadgeId == item.id
+                                    InventoryItemCategory.AVATAR_FRAME -> profile.inventory.equippedFrameId == item.id
+                                    InventoryItemCategory.TITLE -> profile.inventory.equippedTitleId == item.id
+                                    InventoryItemCategory.THEME -> profile.inventory.equippedThemeId == item.id
+                                }
+                                val canAfford = profile.avatarCoins >= item.priceCoins
+                                val accent = Color(item.accentHexLong)
+
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (equipped) accent.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                    border = BorderStroke(
+                                        width = if (equipped) 2.dp else 1.dp,
+                                        color = if (equipped) accent else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                                    ),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            Text(
+                                                text = "${item.category.titleRu} • ${item.rarity.titleRu}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = accent,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Text(
+                                                text = item.nameRu,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Text(
+                                                text = item.descriptionRu,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Button(
+                                            onClick = {
+                                                onBuyOrEquipItem(item.id)
+                                                feedbackNotice = if (owned) {
+                                                    "Экипировка обновлена: «${item.nameRu}»"
+                                                } else {
+                                                    "Куплено и надето: «${item.nameRu}» (-${item.priceCoins} 💎)"
+                                                }
+                                            },
+                                            enabled = owned || canAfford,
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                            modifier = Modifier
+                                                .heightIn(min = 40.dp)
+                                                .testTag("shop_buy_item_${item.id}")
+                                        ) {
+                                            Text(
+                                                text = when {
+                                                    equipped -> "Снять"
+                                                    owned -> "Надеть"
+                                                    else -> "💎 ${item.priceCoins}"
+                                                },
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
                                         }
                                     }
                                 }
@@ -2247,7 +2864,13 @@ fun RpgProgressionScreen(
     onActivatePrestige: () -> Unit,
     onSetLeaderboardPrivacy: (LeaderboardPrivacy) -> Unit,
     onAdjustEmployeeRpg: (CorporateEmployee, Int, Int, String) -> Unit,
-    onUpdateAvatar: (String, String) -> Unit = { _, _ -> }
+    onUpdateAvatar: (String, String) -> Unit = { _, _ -> },
+    onBuyShopConsumable: (ShopConsumableType) -> Unit = {},
+    onRequestWorkPerk: (WorkPerkType) -> Unit = {},
+    onReviewWorkPerk: (String, String, Boolean) -> Unit = { _, _, _ -> },
+    onSendPeerGift: (CorporateEmployee) -> Unit = {},
+    onContributeSiteTotem: (Int) -> Unit = {},
+    onOpenMysteryBox: () -> Unit = {}
 ) {
     val viewerProfile = remember(rpgState, activeEmployee) {
         rpgState.profileForEmployee(activeEmployee)
@@ -2282,6 +2905,7 @@ fun RpgProgressionScreen(
     var showPrestigeConfirm by remember { mutableStateOf(false) }
     var showResetConfirm by remember { mutableStateOf(false) }
     var showAvatarPicker by remember { mutableStateOf(false) }
+    var initialShopDialogTab by remember { mutableIntStateOf(0) }
     var showFullProfileDetailsDialog by remember { mutableStateOf(false) }
 
     val tabTitles = listOf("Мой прогресс", "Рейтинг", "Инвентарь и Навыки")
@@ -2371,7 +2995,18 @@ fun RpgProgressionScreen(
                     status = userStatus,
                     rpgState = rpgState,
                     currentEpochDay = currentEpochDay,
-                    onOpenAvatarPicker = { if (isSelf) showAvatarPicker = true },
+                    onOpenAvatarPicker = {
+                        if (isSelf) {
+                            initialShopDialogTab = 0
+                            showAvatarPicker = true
+                        }
+                    },
+                    onOpenCrystalShopTab = { tabIdx ->
+                        if (isSelf) {
+                            initialShopDialogTab = tabIdx
+                            showAvatarPicker = true
+                        }
+                    },
                     onOpenProfileDetails = { showFullProfileDetailsDialog = true },
                     onJumpToSkillsTab = { selectedTab = 2 },
                     onRequestAdjust = { adjustTarget = targetEmployee },
@@ -2397,7 +3032,9 @@ fun RpgProgressionScreen(
                         selectedTab = 0
                     },
                     onRequestAdjust = { emp -> adjustTarget = emp },
-                    onSetPrivacy = onSetLeaderboardPrivacy
+                    onSetPrivacy = onSetLeaderboardPrivacy,
+                    onSendPeerGift = onSendPeerGift,
+                    onContributeSiteTotem = onContributeSiteTotem
                 )
 
                 2 -> RpgInventoryAndSkillsGridTabContent(
@@ -2406,7 +3043,18 @@ fun RpgProgressionScreen(
                     userLevel = userLevel.level,
                     rpgState = rpgState,
                     isSelf = isSelf,
-                    onOpenAvatarPicker = { if (isSelf) showAvatarPicker = true },
+                    onOpenAvatarPicker = {
+                        if (isSelf) {
+                            initialShopDialogTab = 0
+                            showAvatarPicker = true
+                        }
+                    },
+                    onOpenCrystalShopTab = { tabIdx ->
+                        if (isSelf) {
+                            initialShopDialogTab = tabIdx
+                            showAvatarPicker = true
+                        }
+                    },
                     onEquipItem = onEquipInventoryItem,
                     onUpgradeSkill = onUpgradeSkill,
                     onRequestReset = { showResetConfirm = true }
@@ -2419,7 +3067,17 @@ fun RpgProgressionScreen(
         WorkAvatarPickerDialog(
             employee = activeEmployee,
             profile = viewerProfile,
+            rpgState = rpgState,
+            siteEmployees = visibleEmployees,
+            initialShopTab = initialShopDialogTab,
             onSelectAvatar = onUpdateAvatar,
+            onBuyConsumable = onBuyShopConsumable,
+            onBuyOrEquipItem = onEquipInventoryItem,
+            onRequestWorkPerk = onRequestWorkPerk,
+            onReviewWorkPerk = onReviewWorkPerk,
+            onSendPeerGift = onSendPeerGift,
+            onContributeSiteTotem = onContributeSiteTotem,
+            onOpenMysteryBox = onOpenMysteryBox,
             onDismiss = { showAvatarPicker = false }
         )
     }
@@ -2433,7 +3091,10 @@ fun RpgProgressionScreen(
             seasonTitle = rpgState.currentSeason.titleRu,
             onOpenAvatarPicker = {
                 showFullProfileDetailsDialog = false
-                if (isSelf) showAvatarPicker = true
+                if (isSelf) {
+                    initialShopDialogTab = 0
+                    showAvatarPicker = true
+                }
             },
             onDismiss = { showFullProfileDetailsDialog = false }
         )
@@ -2522,7 +3183,13 @@ fun RpgProgressionHubContent(
     onActivatePrestige: () -> Unit,
     onSetLeaderboardPrivacy: (LeaderboardPrivacy) -> Unit,
     onAdjustEmployeeRpg: (CorporateEmployee, Int, Int, String) -> Unit,
-    onUpdateAvatar: (String, String) -> Unit = { _, _ -> }
+    onUpdateAvatar: (String, String) -> Unit = { _, _ -> },
+    onBuyShopConsumable: (ShopConsumableType) -> Unit = {},
+    onRequestWorkPerk: (WorkPerkType) -> Unit = {},
+    onReviewWorkPerk: (String, String, Boolean) -> Unit = { _, _, _ -> },
+    onSendPeerGift: (CorporateEmployee) -> Unit = {},
+    onContributeSiteTotem: (Int) -> Unit = {},
+    onOpenMysteryBox: () -> Unit = {}
 ) {
     Box(
         modifier = Modifier
@@ -2542,18 +3209,19 @@ fun RpgProgressionHubContent(
             onActivatePrestige = onActivatePrestige,
             onSetLeaderboardPrivacy = onSetLeaderboardPrivacy,
             onAdjustEmployeeRpg = onAdjustEmployeeRpg,
-            onUpdateAvatar = onUpdateAvatar
+            onUpdateAvatar = onUpdateAvatar,
+            onBuyShopConsumable = onBuyShopConsumable,
+            onRequestWorkPerk = onRequestWorkPerk,
+            onReviewWorkPerk = onReviewWorkPerk,
+            onSendPeerGift = onSendPeerGift,
+            onContributeSiteTotem = onContributeSiteTotem,
+            onOpenMysteryBox = onOpenMysteryBox
         )
     }
 }
 
 /**
  * ТАБ 1: «Мой прогресс»
- * - Личная карточка (крупный аватар с бейджем уровня, должность 1 строкой, контрастный прогресс-бар XP,
- *   яркая акцентная кнопка SP, мелкий серый текст бонуса ранга с иконкой (i))
- * - Серия и Репутация (две равные карточки-плитки с крупными цифрами)
- * - Сворачиваемая «История репутации» (Expandable Card) с иконками действий и семантическими цветами +3/-2
- * - Активные квесты и достижения
  */
 @Composable
 private fun RpgMyProgressTabContent(
@@ -2566,6 +3234,7 @@ private fun RpgMyProgressTabContent(
     rpgState: RpgWorkspaceState,
     currentEpochDay: Long,
     onOpenAvatarPicker: () -> Unit,
+    onOpenCrystalShopTab: (Int) -> Unit = {},
     onOpenProfileDetails: () -> Unit,
     onJumpToSkillsTab: () -> Unit,
     onRequestAdjust: () -> Unit,
@@ -2589,6 +3258,7 @@ private fun RpgMyProgressTabContent(
                 status = status,
                 config = rpgState.config,
                 onOpenAvatarPicker = onOpenAvatarPicker,
+                onOpenCrystalShopTab = onOpenCrystalShopTab,
                 onOpenProfileDetails = onOpenProfileDetails,
                 onClickSpButton = onJumpToSkillsTab,
                 onRequestAdjust = onRequestAdjust,
@@ -2635,6 +3305,7 @@ private fun RpgHeroSummaryCard(
     status: UserStatus,
     config: GamificationConfig,
     onOpenAvatarPicker: () -> Unit,
+    onOpenCrystalShopTab: (Int) -> Unit = {},
     onOpenProfileDetails: () -> Unit,
     onClickSpButton: () -> Unit,
     onRequestAdjust: () -> Unit,
@@ -2737,7 +3408,7 @@ private fun RpgHeroSummaryCard(
                         modifier = Modifier.testTag("rpg_hero_single_line_position")
                     )
 
-                    // Образ аватара / экипированный титул + баланс кристаллов и магазин аватарок
+                    // Образ аватара / экипированный титул + баланс кристаллов и магазин
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -2757,16 +3428,30 @@ private fun RpgHeroSummaryCard(
                             border = BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.45f)),
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
-                                .clickable(enabled = isSelf) { onOpenAvatarPicker() }
+                                .clickable(enabled = isSelf) { onOpenCrystalShopTab(1) }
                                 .testTag("rpg_hero_coins_badge")
                         ) {
                             Text(
-                                text = if (isSelf) "💎 ${profile.avatarCoins} • Образы ›" else "💎 ${profile.avatarCoins}",
+                                text = if (isSelf) "💎 ${profile.avatarCoins} • Магазин ›" else "💎 ${profile.avatarCoins}",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = Color(0xFFD97706),
                                 modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                             )
+                        }
+                        if (profile.inventory.xpBoosterCharges > 0) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = Color(0xFF16A34A).copy(alpha = 0.16f)
+                            ) {
+                                Text(
+                                    text = "⚡ ×1.5 (${profile.inventory.xpBoosterCharges})",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF16A34A),
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -3424,7 +4109,9 @@ private fun RpgRatingTabContent(
     onSelectEmployee: (String) -> Unit,
     onInspectEmployeeInProgressTab: (String) -> Unit,
     onRequestAdjust: (CorporateEmployee) -> Unit,
-    onSetPrivacy: (LeaderboardPrivacy) -> Unit
+    onSetPrivacy: (LeaderboardPrivacy) -> Unit,
+    onSendPeerGift: (CorporateEmployee) -> Unit = {},
+    onContributeSiteTotem: (Int) -> Unit = {}
 ) {
     val cleanSub = remember(viewer.groupName) {
         CorporateSeedData.sanitizeSubdivisionName(viewer.groupName)
@@ -3623,6 +4310,8 @@ private fun RpgRatingTabContent(
                 val empStatus = RpgProgressionEngine.resolveUserStatus(emp.role, empLevel.level)
                 val canAdjustEmp = RpgProgressionEngine.canAdjustProgression(viewer)
 
+                val viewerCoins = rpgState.profileForEmployee(viewer).avatarCoins
+
                 CompactEmployeeRatingCard(
                     rankPosition = rankIndex,
                     employee = emp,
@@ -3632,11 +4321,13 @@ private fun RpgRatingTabContent(
                     level = empLevel,
                     status = empStatus,
                     canAdjust = canAdjustEmp,
+                    canSendPeerGift = emp.id != viewer.id && viewerCoins >= 50,
                     onClick = {
                         onSelectEmployee(emp.id)
                         onInspectEmployeeInProgressTab(emp.id)
                     },
-                    onRequestAdjust = { onRequestAdjust(emp) }
+                    onRequestAdjust = { onRequestAdjust(emp) },
+                    onSendPeerGift = { onSendPeerGift(emp) }
                 )
             }
 
@@ -3776,8 +4467,10 @@ private fun CompactEmployeeRatingCard(
     level: UserLevel,
     status: UserStatus,
     canAdjust: Boolean,
+    canSendPeerGift: Boolean = false,
     onClick: () -> Unit,
-    onRequestAdjust: () -> Unit
+    onRequestAdjust: () -> Unit,
+    onSendPeerGift: () -> Unit = {}
 ) {
     val cleanSub = remember(employee.groupName) {
         CorporateSeedData.sanitizeSubdivisionName(employee.groupName)
@@ -3792,16 +4485,22 @@ private fun CompactEmployeeRatingCard(
         )
     }
 
+    val hasGoldenTheme = profile.inventory.equippedThemeId == "item_theme_gold_leader"
+
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = if (isSelf) {
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.22f)
-        } else {
-            MaterialTheme.colorScheme.surface
+        color = when {
+            hasGoldenTheme -> Color(0xFFF59E0B).copy(alpha = 0.10f)
+            isSelf -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.22f)
+            else -> MaterialTheme.colorScheme.surface
         },
         border = BorderStroke(
-            width = 1.dp,
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+            width = if (hasGoldenTheme) 1.5.dp else 1.dp,
+            color = if (hasGoldenTheme) {
+                Color(0xFFD97706).copy(alpha = 0.7f)
+            } else {
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+            }
         ),
         modifier = Modifier
             .fillMaxWidth()
@@ -3862,10 +4561,10 @@ private fun CompactEmployeeRatingCard(
                     )
                 }
 
-                // Компактный бейдж количества SP
+                // Компактный бейдж количества SP + кнопка поддержки напарника
                 Column(
                     horizontalAlignment = Alignment.End,
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Surface(
                         shape = RoundedCornerShape(10.dp),
@@ -3879,17 +4578,43 @@ private fun CompactEmployeeRatingCard(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                         )
                     }
-                    if (canAdjust) {
-                        IconButton(
-                            onClick = onRequestAdjust,
-                            modifier = Modifier.size(28.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Tune,
-                                contentDescription = "Корректировка XP",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(16.dp)
-                            )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (!isSelf) {
+                            Surface(
+                                onClick = onSendPeerGift,
+                                enabled = canSendPeerGift,
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (canSendPeerGift) {
+                                    Color(0xFFD97706).copy(alpha = 0.16f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                                },
+                                modifier = Modifier.testTag("rpg_peer_gift_rating_${employee.id}")
+                            ) {
+                                Text(
+                                    text = "☕ 50 💎",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (canSendPeerGift) Color(0xFFD97706) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+                        if (canAdjust) {
+                            IconButton(
+                                onClick = onRequestAdjust,
+                                modifier = Modifier.size(28.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Tune,
+                                    contentDescription = "Корректировка XP",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -3970,6 +4695,7 @@ private fun RpgInventoryAndSkillsGridTabContent(
     rpgState: RpgWorkspaceState,
     isSelf: Boolean,
     onOpenAvatarPicker: () -> Unit,
+    onOpenCrystalShopTab: (Int) -> Unit = {},
     onEquipItem: (String) -> Unit,
     onUpgradeSkill: (String) -> Unit,
     onRequestReset: () -> Unit
@@ -3997,7 +4723,7 @@ private fun RpgInventoryAndSkillsGridTabContent(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Карточка выбора аватара (фото или 24 смешных производственных образа)
+        // Карточка выбора аватара и Магазина / Биржи бонусов за 💎 кристаллы
         item(span = { GridItemSpan(2) }) {
             Surface(
                 shape = RoundedCornerShape(16.dp),
@@ -4005,53 +4731,86 @@ private fun RpgInventoryAndSkillsGridTabContent(
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Row(
+                Column(
                     modifier = Modifier.padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    EmployeeAvatarWithLevelBadge(
-                        employee = targetEmployee,
-                        profile = profile,
-                        level = userLevel,
-                        avatarSize = 56.dp,
-                        emojiFontSize = 24.sp,
-                        showLevelBadge = true,
-                        onClick = if (isSelf) onOpenAvatarPicker else null
-                    )
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        Text(
-                            text = if (profile.customAvatarUri.isNotBlank()) {
-                                "Установлено личное фото"
-                            } else {
-                                "Образ: «${avatarPreset.titleRu}»"
-                            },
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
+                        EmployeeAvatarWithLevelBadge(
+                            employee = targetEmployee,
+                            profile = profile,
+                            level = userLevel,
+                            avatarSize = 56.dp,
+                            emojiFontSize = 24.sp,
+                            showLevelBadge = true,
+                            onClick = if (isSelf) onOpenAvatarPicker else null
                         )
-                        Text(
-                            text = avatarPreset.subtitleRu,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    if (isSelf) {
-                        OutlinedButton(
-                            onClick = onOpenAvatarPicker,
-                            modifier = Modifier
-                                .heightIn(min = 44.dp)
-                                .testTag("rpg_open_avatar_picker_button")
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Face,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
+                            Text(
+                                text = if (profile.customAvatarUri.isNotBlank()) {
+                                    "Установлено личное фото"
+                                } else {
+                                    "Образ: «${avatarPreset.titleRu}»"
+                                },
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
                             )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Образ", style = MaterialTheme.typography.labelMedium)
+                            Text(
+                                text = avatarPreset.subtitleRu,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (isSelf) {
+                            OutlinedButton(
+                                onClick = onOpenAvatarPicker,
+                                modifier = Modifier
+                                    .heightIn(min = 44.dp)
+                                    .testTag("rpg_open_avatar_picker_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Face,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("3D-Образы", style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
+
+                    if (isSelf) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            FilterChip(
+                                selected = false,
+                                onClick = { onOpenCrystalShopTab(1) },
+                                label = { Text("⚡ Бустеры и Ящик ЗИП") },
+                                modifier = Modifier.testTag("rpg_open_shop_boosters_chip")
+                            )
+                            FilterChip(
+                                selected = false,
+                                onClick = { onOpenCrystalShopTab(2) },
+                                label = { Text("🎟 Биржа привилегий") },
+                                modifier = Modifier.testTag("rpg_open_shop_perks_chip")
+                            )
+                            FilterChip(
+                                selected = false,
+                                onClick = { onOpenCrystalShopTab(3) },
+                                label = { Text("🔥 Тотем и Статус") },
+                                modifier = Modifier.testTag("rpg_open_shop_team_chip")
+                            )
                         }
                     }
                 }
@@ -4073,9 +4832,10 @@ private fun RpgInventoryAndSkillsGridTabContent(
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "Нажмите на закрытый предмет для условия",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    text = "💎 ${profile.avatarCoins} кристаллов",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = Color(0xFFD97706)
                 )
             }
         }
@@ -4090,7 +4850,7 @@ private fun RpgInventoryAndSkillsGridTabContent(
                 InventoryItemCategory.BADGE -> profile.inventory.equippedBadgeId == item.id
                 InventoryItemCategory.AVATAR_FRAME -> profile.inventory.equippedFrameId == item.id
                 InventoryItemCategory.TITLE -> profile.inventory.equippedTitleId == item.id
-                InventoryItemCategory.THEME -> false
+                InventoryItemCategory.THEME -> profile.inventory.equippedThemeId == item.id
             }
             val showLockedCondition = item.id in revealedLockedItemIds
 
@@ -4099,6 +4859,7 @@ private fun RpgInventoryAndSkillsGridTabContent(
                 owned = owned,
                 equipped = equipped,
                 isSelf = isSelf,
+                canAffordPurchase = profile.avatarCoins >= item.priceCoins && item.priceCoins > 0,
                 showLockedCondition = showLockedCondition,
                 onToggleRevealCondition = {
                     revealedLockedItemIds = if (showLockedCondition) {
@@ -4332,6 +5093,7 @@ private fun InventoryGridItemCard(
     owned: Boolean,
     equipped: Boolean,
     isSelf: Boolean,
+    canAffordPurchase: Boolean = false,
     showLockedCondition: Boolean,
     onToggleRevealCondition: () -> Unit,
     onEquip: () -> Unit
@@ -4343,6 +5105,7 @@ private fun InventoryGridItemCard(
         InventoryItemCategory.TITLE -> Icons.Default.WorkspacePremium
         InventoryItemCategory.THEME -> Icons.Default.Badge
     }
+    val isPurchasableWithCoins = !owned && item.priceCoins > 0
 
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -4357,10 +5120,12 @@ private fun InventoryGridItemCard(
         ),
         modifier = Modifier
             .fillMaxWidth()
-            .alpha(if (owned) 1f else 0.5f)
+            .alpha(if (owned) 1f else if (isPurchasableWithCoins) 0.85f else 0.5f)
             .clip(RoundedCornerShape(16.dp))
             .clickable {
                 if (owned && isSelf) {
+                    onEquip()
+                } else if (isPurchasableWithCoins && isSelf && canAffordPurchase) {
                     onEquip()
                 } else {
                     onToggleRevealCondition()
@@ -4382,7 +5147,7 @@ private fun InventoryGridItemCard(
                         .size(40.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .background(
-                            if (owned) itemAccent.copy(alpha = 0.16f)
+                            if (owned || isPurchasableWithCoins) itemAccent.copy(alpha = 0.16f)
                             else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
                         ),
                     contentAlignment = Alignment.Center
@@ -4390,18 +5155,33 @@ private fun InventoryGridItemCard(
                     Icon(
                         imageVector = itemIcon,
                         contentDescription = item.nameRu,
-                        tint = if (owned) itemAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = if (owned || isPurchasableWithCoins) itemAccent else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(22.dp)
                     )
                 }
 
                 if (!owned) {
-                    Icon(
-                        imageVector = Icons.Default.Lock,
-                        contentDescription = "Заблокировано",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
-                    )
+                    if (isPurchasableWithCoins) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = Color(0xFFD97706).copy(alpha = 0.16f)
+                        ) {
+                            Text(
+                                text = "💎 ${item.priceCoins}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color(0xFFD97706),
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    } else {
+                        Icon(
+                            imageVector = Icons.Default.Lock,
+                            contentDescription = "Заблокировано",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 } else if (equipped) {
                     Surface(
                         shape = RoundedCornerShape(6.dp),
@@ -4428,9 +5208,9 @@ private fun InventoryGridItemCard(
                 overflow = TextOverflow.Ellipsis
             )
 
-            // Короткое условие получения (для открытых всегда видно, для закрытых — по клику)
+            // Короткое условие получения (для открытых и продаваемых за 💎 всегда видно, для закрытых ачивок — по клику)
             Text(
-                text = if (owned || showLockedCondition) {
+                text = if (owned || isPurchasableWithCoins || showLockedCondition) {
                     item.descriptionRu
                 } else {
                     "Нажмите, чтобы узнать условие"
@@ -4455,6 +5235,23 @@ private fun InventoryGridItemCard(
                         text = if (equipped) "Снять" else "Надеть",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold
+                    )
+                }
+            } else if (isPurchasableWithCoins && isSelf) {
+                Button(
+                    onClick = onEquip,
+                    enabled = canAffordPurchase,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 40.dp)
+                        .testTag("rpg_buy_item_${item.id}")
+                ) {
+                    Text(
+                        text = "Купить • 💎 ${item.priceCoins}",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
                     )
                 }
             }

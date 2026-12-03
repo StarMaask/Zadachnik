@@ -4159,7 +4159,92 @@ class EzhednevnikViewModel(
 
     fun equipRpgInventoryItem(itemId: String) {
         val actor = activeEmployee.value
-        persistRpgState(RpgProgressionEngine.equipInventoryItem(_rpgState.value, actor.id, itemId))
+        val res = RpgProgressionEngine.purchaseOrEquipInventoryItem(_rpgState.value, actor, itemId)
+        if (res.isSuccess) {
+            val (nextState, msg) = res.getOrThrow()
+            persistRpgState(nextState)
+            _bannerMessage.value = msg
+        } else {
+            _bannerMessage.value = res.exceptionOrNull()?.localizedMessage ?: "Предмет пока закрыт"
+        }
+    }
+
+    fun buyShopConsumable(consumable: com.example.domain.rpg.ShopConsumableType) {
+        val actor = activeEmployee.value
+        val res = RpgProgressionEngine.purchaseShopConsumable(_rpgState.value, actor, consumable)
+        if (res.isSuccess) {
+            val (nextState, msg) = res.getOrThrow()
+            persistRpgState(nextState)
+            _bannerMessage.value = msg
+        } else {
+            _bannerMessage.value = res.exceptionOrNull()?.localizedMessage ?: "Не удалось приобрести расходник"
+        }
+    }
+
+    fun requestWorkPerk(perk: com.example.domain.rpg.WorkPerkType) {
+        val actor = activeEmployee.value
+        val res = RpgProgressionEngine.redeemWorkPerk(_rpgState.value, actor, perk)
+        if (res.isSuccess) {
+            val (nextState, msg) = res.getOrThrow()
+            persistRpgState(nextState)
+            _bannerMessage.value = msg
+        } else {
+            _bannerMessage.value = res.exceptionOrNull()?.localizedMessage ?: "Не удалось оформить привилегию"
+        }
+    }
+
+    fun reviewWorkPerk(targetEmployeeId: String, redemptionId: String, approve: Boolean) {
+        val actor = activeEmployee.value
+        val res = RpgProgressionEngine.reviewWorkPerkRedemption(
+            state = _rpgState.value,
+            reviewer = actor,
+            targetEmployeeId = targetEmployeeId,
+            redemptionId = redemptionId,
+            approve = approve
+        )
+        if (res.isSuccess) {
+            val (nextState, msg) = res.getOrThrow()
+            persistRpgState(nextState)
+            _bannerMessage.value = msg
+        } else {
+            _bannerMessage.value = res.exceptionOrNull()?.localizedMessage ?: "Ошибка согласования купона"
+        }
+    }
+
+    fun sendPeerSupportGift(recipient: CorporateEmployee) {
+        val actor = activeEmployee.value
+        val res = RpgProgressionEngine.sendPeerSupportGift(_rpgState.value, actor, recipient)
+        if (res.isSuccess) {
+            val (nextState, msg) = res.getOrThrow()
+            persistRpgState(nextState)
+            _bannerMessage.value = msg
+        } else {
+            _bannerMessage.value = res.exceptionOrNull()?.localizedMessage ?: "Не удалось отправить подарок"
+        }
+    }
+
+    fun contributeSiteTotem(amountCoins: Int = 100) {
+        val actor = activeEmployee.value
+        val res = RpgProgressionEngine.contributeToSiteTotem(_rpgState.value, actor, amountCoins)
+        if (res.isSuccess) {
+            val (nextState, msg) = res.getOrThrow()
+            persistRpgState(nextState)
+            _bannerMessage.value = msg
+        } else {
+            _bannerMessage.value = res.exceptionOrNull()?.localizedMessage ?: "Не удалось внести вклад в Тотем"
+        }
+    }
+
+    fun openMysteryBox() {
+        val actor = activeEmployee.value
+        val res = RpgProgressionEngine.openEngineerMysteryBox(_rpgState.value, actor)
+        if (res.isSuccess) {
+            val (nextState, msg) = res.getOrThrow()
+            persistRpgState(nextState)
+            _bannerMessage.value = msg
+        } else {
+            _bannerMessage.value = res.exceptionOrNull()?.localizedMessage ?: "Не удалось открыть Ящик ЗИП"
+        }
     }
 
     fun useRpgStreakRecovery() {

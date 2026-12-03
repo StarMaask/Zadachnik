@@ -2496,8 +2496,102 @@ class ExampleUnitTest {
         assertTrue(RpgProgressionEngine.isAvatarUnlocked(workerSameSite, afterPurchaseProfile, lockedEpicPreset.id))
         assertEquals(lockedEpicPreset.id, afterPurchaseProfile.avatarPresetId)
         assertEquals(80, afterPurchaseProfile.avatarCoins)
+
+        // 7. Verify all new crystal economy features: consumables, status items, work perks, peer gifts, site totem, and mystery box
+        val crystalSeedProfile = afterPurchaseProfile.copy(avatarCoins = 2500)
+        var economyState = updatedRichState.copy(
+            profiles = updatedRichState.profiles + (workerSameSite.id to crystalSeedProfile)
+        )
+
+        // 7a. Consumable: XP Booster (+3 charges for 80 crystals) & Extra Skill Point (+1 SP for 250 crystals)
+        val (afterBoosterState, _) = RpgProgressionEngine.purchaseShopConsumable(
+            state = economyState,
+            employee = workerSameSite,
+            consumable = com.example.domain.rpg.ShopConsumableType.XP_BOOSTER_SHIFT
+        ).getOrThrow()
+        assertEquals(3, afterBoosterState.profileForEmployee(workerSameSite).inventory.xpBoosterCharges)
+        assertEquals(2420, afterBoosterState.profileForEmployee(workerSameSite).avatarCoins)
+
+        val spBefore = afterBoosterState.profileForEmployee(workerSameSite).skillPointsAvailable
+        val (afterSpState, _) = RpgProgressionEngine.purchaseShopConsumable(
+            state = afterBoosterState,
+            employee = workerSameSite,
+            consumable = com.example.domain.rpg.ShopConsumableType.EXTRA_SKILL_POINT
+        ).getOrThrow()
+        assertEquals(spBefore + 1, afterSpState.profileForEmployee(workerSameSite).skillPointsAvailable)
+        assertEquals(2170, afterSpState.profileForEmployee(workerSameSite).avatarCoins)
+
+        // 7b. Purchasing and equipping visual status item (Golden Leaderboard Theme for 200 crystals)
+        val (afterThemeState, _) = RpgProgressionEngine.purchaseOrEquipInventoryItem(
+            state = afterSpState,
+            employee = workerSameSite,
+            itemId = "item_theme_gold_leader"
+        ).getOrThrow()
+        val themeProfile = afterThemeState.profileForEmployee(workerSameSite)
+        assertTrue("item_theme_gold_leader" in themeProfile.inventory.ownedItemIds)
+        assertEquals("item_theme_gold_leader", themeProfile.inventory.equippedThemeId)
+        assertEquals(1970, themeProfile.avatarCoins)
+
+        // 7c. Redeeming a Real Work Perk coupon (ROUTE_CHOICE for 300 crystals) and Supervisor Rejection refunding 100%
+        val (afterPerkState, _) = RpgProgressionEngine.redeemWorkPerk(
+            state = afterThemeState,
+            employee = workerSameSite,
+            perk = com.example.domain.rpg.WorkPerkType.ROUTE_CHOICE
+        ).getOrThrow()
+        val perkProfile = afterPerkState.profileForEmployee(workerSameSite)
+        assertEquals(1670, perkProfile.avatarCoins)
+        assertEquals(1, perkProfile.perkRedemptions.size)
+        val redemption = perkProfile.perkRedemptions.first()
+        assertEquals(com.example.domain.rpg.WorkPerkStatus.PENDING, redemption.status)
+
+        val (afterRejectPerkState, _) = RpgProgressionEngine.reviewWorkPerkRedemption(
+            state = afterPerkState,
+            reviewer = itrSameSite,
+            targetEmployeeId = workerSameSite.id,
+            redemptionId = redemption.id,
+            approve = false
+        ).getOrThrow()
+        val refundedProfile = afterRejectPerkState.profileForEmployee(workerSameSite)
+        assertEquals(1970, refundedProfile.avatarCoins)
+        assertEquals(
+            com.example.domain.rpg.WorkPerkStatus.REJECTED,
+            refundedProfile.perkRedemptions.first().status
+        )
+
+        // 7d. Peer Support Gift (50 crystals -> colleague gets +30 XP, +2 Rep, +15 crystals)
+        val colleagueBefore = afterRejectPerkState.profileForEmployee(itrSameSite)
+        val (afterGiftState, _) = RpgProgressionEngine.sendPeerSupportGift(
+            state = afterRejectPerkState,
+            sender = workerSameSite,
+            recipient = itrSameSite
+        ).getOrThrow()
+        val senderAfter = afterGiftState.profileForEmployee(workerSameSite)
+        val colleagueAfter = afterGiftState.profileForEmployee(itrSameSite)
+        assertEquals(1920, senderAfter.avatarCoins)
+        assertEquals(1, senderAfter.peerGiftsSentCount)
+        assertEquals(colleagueBefore.totalXp + 30, colleagueAfter.totalXp)
+        assertEquals(colleagueBefore.avatarCoins + 15, colleagueAfter.avatarCoins)
+        assertEquals(1, colleagueAfter.peerGiftsReceivedCount)
+
+        // 7e. Site Totem contribution (100 crystals) and Engineer Mystery Box (100 crystals)
+        val totemBefore = afterGiftState.siteTotemPoolCoins
+        val (afterTotemState, _) = RpgProgressionEngine.contributeToSiteTotem(
+            state = afterGiftState,
+            employee = workerSameSite,
+            amountCoins = 100
+        ).getOrThrow()
+        assertEquals(totemBefore + 100, afterTotemState.siteTotemPoolCoins)
+        assertEquals(1820, afterTotemState.profileForEmployee(workerSameSite).avatarCoins)
+
+        val (afterBoxState, boxMsg) = RpgProgressionEngine.openEngineerMysteryBox(
+            state = afterTotemState,
+            employee = workerSameSite
+        ).getOrThrow()
+        assertTrue(boxMsg.contains("Ящик ЗИП открыт"))
+        assertTrue(afterBoxState.profileForEmployee(workerSameSite).avatarCoins >= 1720)
     }
 }
+
 
 
 

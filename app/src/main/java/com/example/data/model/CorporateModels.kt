@@ -49,6 +49,9 @@ enum class CorporateRole(
     val isAdminOrHead: Boolean
         get() = this == ADMIN || this == HEAD
 
+    val isSupervisor: Boolean
+        get() = this != WORKER
+
     val shortTitleRu: String
         get() = when (this) {
             WORKER -> "Рабочий"

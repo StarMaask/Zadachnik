@@ -1037,7 +1037,13 @@ fun MainFeatureScreen(
                                 onActivatePrestige = viewModel::activateRpgPrestige,
                                 onSetLeaderboardPrivacy = viewModel::setRpgLeaderboardPrivacy,
                                 onAdjustEmployeeRpg = viewModel::adjustEmployeeRpgManually,
-                                onUpdateAvatar = viewModel::updateMyAvatar
+                                onUpdateAvatar = viewModel::updateMyAvatar,
+                                onBuyShopConsumable = viewModel::buyShopConsumable,
+                                onRequestWorkPerk = viewModel::requestWorkPerk,
+                                onReviewWorkPerk = viewModel::reviewWorkPerk,
+                                onSendPeerGift = viewModel::sendPeerSupportGift,
+                                onContributeSiteTotem = viewModel::contributeSiteTotem,
+                                onOpenMysteryBox = viewModel::openMysteryBox
                             )
                         }
                         MainNavDestination.ADMIN -> {

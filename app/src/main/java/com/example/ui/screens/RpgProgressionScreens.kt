@@ -1871,6 +1871,8 @@ fun WorkAvatarPickerDialog(
     onSendPeerGift: (CorporateEmployee) -> Unit = {},
     onContributeSiteTotem: (Int) -> Unit = {},
     onOpenMysteryBox: () -> Unit = {},
+    onAdminUpdateShopPrice: (categoryKey: String, itemId: String, newPriceCoins: Int) -> Unit = { _, _, _ -> },
+    onAdminResetShopPrices: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -1883,9 +1885,14 @@ fun WorkAvatarPickerDialog(
     val userStatus = remember(employee.role, userLevel) {
         RpgProgressionEngine.resolveUserStatus(employee.role, userLevel)
     }
+    val isAdmin = remember(employee) {
+        RpgProgressionEngine.canEditShopPrices(employee)
+    }
     var selectedShopTab by remember(initialShopTab) { mutableIntStateOf(initialShopTab.coerceIn(0, 3)) }
     var showDropRatesHelp by remember { mutableStateOf(false) }
     var feedbackNotice by remember { mutableStateOf<String?>(null) }
+    var showAdminPriceEditor by remember { mutableStateOf(false) }
+    var quickEditPriceTarget by remember { mutableStateOf<AdminQuickPriceTarget?>(null) }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -1912,8 +1919,10 @@ fun WorkAvatarPickerDialog(
         }
     }
 
-    val purchasableCatalogItems = remember {
-        RpgProgressionEngine.inventoryCatalog.filter { it.priceCoins > 0 }
+    val purchasableCatalogItems = remember(rpgState.config.customInventoryPrices) {
+        RpgProgressionEngine.inventoryCatalog.filter { item ->
+            rpgState.config.priceForInventoryItem(item) > 0 || item.priceCoins > 0
+        }
     }
 
     val colleaguesForGift = remember(siteEmployees, employee.id) {
@@ -1928,11 +1937,39 @@ fun WorkAvatarPickerDialog(
             .padding(vertical = 10.dp),
         title = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = "Магазин и Биржа бонусов (💎)",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Магазин и Биржа бонусов (💎)",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (isAdmin) {
+                        OutlinedButton(
+                            onClick = { showAdminPriceEditor = true },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            modifier = Modifier
+                                .heightIn(min = 34.dp)
+                                .testTag("admin_open_shop_price_editor_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Tune,
+                                contentDescription = null,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "Цены (Админ)",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
                 // Плашка баланса кристаллов и кнопки шансов выпадения за задачи
                 Surface(
                     shape = RoundedCornerShape(12.dp),
@@ -2114,9 +2151,10 @@ fun WorkAvatarPickerDialog(
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             items(RpgProgressionEngine.workAvatarCatalog, key = { it.id }) { preset ->
+                                val effectivePrice = rpgState.config.priceForAvatar(preset)
                                 val isSelected = profile.customAvatarUri.isBlank() && currentPreset.id == preset.id
-                                val isUnlocked = RpgProgressionEngine.isAvatarUnlocked(employee, profile, preset.id)
-                                val canAfford = profile.avatarCoins >= preset.priceCoins
+                                val isUnlocked = RpgProgressionEngine.isAvatarUnlocked(employee, profile, preset.id, rpgState.config)
+                                val canAfford = profile.avatarCoins >= effectivePrice
                                 val rarityColor = Color(preset.rarity.hexColor)
 
                                 Surface(
@@ -2143,9 +2181,9 @@ fun WorkAvatarPickerDialog(
                                                 onSelectAvatar(preset.id, "")
                                                 onDismiss()
                                             } else {
-                                                val deficit = (preset.priceCoins - profile.avatarCoins).coerceAtLeast(1)
+                                                val deficit = (effectivePrice - profile.avatarCoins).coerceAtLeast(1)
                                                 feedbackNotice =
-                                                    "Не хватает $deficit 💎 для покупки «${preset.titleRu}» (цена: ${preset.priceCoins} 💎). Выполняйте задания для дропа валюты!"
+                                                    "Не хватает $deficit 💎 для покупки «${preset.titleRu}» (цена: $effectivePrice 💎). Выполняйте задания для дропа валюты!"
                                             }
                                         }
                                         .testTag("avatar_preset_item_${preset.id}")
@@ -2202,79 +2240,107 @@ fun WorkAvatarPickerDialog(
                                             )
                                         }
 
-                                        when {
-                                            isSelected -> {
-                                                Column(
-                                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Default.CheckCircle,
-                                                        contentDescription = "Выбрано",
-                                                        tint = Color(preset.accentHex),
-                                                        modifier = Modifier.size(22.dp)
-                                                    )
-                                                    Text(
-                                                        text = "Надето",
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        fontWeight = FontWeight.Bold,
-                                                        color = Color(preset.accentHex),
-                                                        maxLines = 1,
-                                                        softWrap = false
-                                                    )
-                                                }
-                                            }
-
-                                            isUnlocked -> {
-                                                Surface(
-                                                    shape = RoundedCornerShape(10.dp),
-                                                    color = MaterialTheme.colorScheme.secondaryContainer
-                                                ) {
-                                                    Text(
-                                                        text = "Выбрать",
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        fontWeight = FontWeight.Bold,
-                                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                                        maxLines = 1,
-                                                        softWrap = false,
-                                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                                    )
-                                                }
-                                            }
-
-                                            else -> {
-                                                Surface(
-                                                    shape = RoundedCornerShape(10.dp),
-                                                    color = if (canAfford) {
-                                                        Color(preset.accentHex)
-                                                    } else {
-                                                        MaterialTheme.colorScheme.surfaceVariant
-                                                    },
-                                                    border = BorderStroke(
-                                                        1.dp,
-                                                        if (canAfford) Color(preset.accentHex) else MaterialTheme.colorScheme.outlineVariant
-                                                    )
-                                                ) {
+                                        Column(
+                                            horizontalAlignment = Alignment.End,
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            when {
+                                                isSelected -> {
                                                     Column(
-                                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                                        horizontalAlignment = Alignment.CenterHorizontally
+                                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                                        verticalArrangement = Arrangement.spacedBy(2.dp)
                                                     ) {
-                                                        Text(
-                                                            text = "💎 ${preset.priceCoins}",
-                                                            style = MaterialTheme.typography.labelSmall,
-                                                            fontWeight = FontWeight.ExtraBold,
-                                                            maxLines = 1,
-                                                            softWrap = false,
-                                                            color = if (canAfford) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                                                        Icon(
+                                                            imageVector = Icons.Default.CheckCircle,
+                                                            contentDescription = "Выбрано",
+                                                            tint = Color(preset.accentHex),
+                                                            modifier = Modifier.size(22.dp)
                                                         )
                                                         Text(
-                                                            text = if (canAfford) "Купить" else "Закрыто",
+                                                            text = "Надето",
                                                             style = MaterialTheme.typography.labelSmall,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = Color(preset.accentHex),
                                                             maxLines = 1,
-                                                            softWrap = false,
-                                                            color = if (canAfford) Color.White.copy(alpha = 0.92f) else MaterialTheme.colorScheme.onSurfaceVariant
+                                                            softWrap = false
                                                         )
                                                     }
+                                                }
+
+                                                isUnlocked -> {
+                                                    Surface(
+                                                        shape = RoundedCornerShape(10.dp),
+                                                        color = MaterialTheme.colorScheme.secondaryContainer
+                                                    ) {
+                                                        Text(
+                                                            text = "Выбрать",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                            maxLines = 1,
+                                                            softWrap = false,
+                                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                                        )
+                                                    }
+                                                }
+
+                                                else -> {
+                                                    Surface(
+                                                        shape = RoundedCornerShape(10.dp),
+                                                        color = if (canAfford) {
+                                                            Color(preset.accentHex)
+                                                        } else {
+                                                            MaterialTheme.colorScheme.surfaceVariant
+                                                        },
+                                                        border = BorderStroke(
+                                                            1.dp,
+                                                            if (canAfford) Color(preset.accentHex) else MaterialTheme.colorScheme.outlineVariant
+                                                        )
+                                                    ) {
+                                                        Column(
+                                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                                            horizontalAlignment = Alignment.CenterHorizontally
+                                                        ) {
+                                                            Text(
+                                                                text = "💎 $effectivePrice",
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                fontWeight = FontWeight.ExtraBold,
+                                                                maxLines = 1,
+                                                                softWrap = false,
+                                                                color = if (canAfford) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                                                            )
+                                                            Text(
+                                                                text = if (canAfford) "Купить" else "Закрыто",
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                maxLines = 1,
+                                                                softWrap = false,
+                                                                color = if (canAfford) Color.White.copy(alpha = 0.92f) else MaterialTheme.colorScheme.onSurfaceVariant
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            if (isAdmin) {
+                                                Surface(
+                                                    onClick = {
+                                                        quickEditPriceTarget = AdminQuickPriceTarget(
+                                                            categoryKey = "AVATAR",
+                                                            itemId = preset.id,
+                                                            titleRu = "3D-Аватар: ${preset.titleRu}",
+                                                            currentPrice = effectivePrice
+                                                        )
+                                                    },
+                                                    shape = RoundedCornerShape(6.dp),
+                                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                                                    modifier = Modifier.testTag("admin_edit_avatar_price_${preset.id}")
+                                                ) {
+                                                    Text(
+                                                        text = "✏️ $effectivePrice 💎",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.primary,
+                                                        fontWeight = FontWeight.Bold,
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                    )
                                                 }
                                             }
                                         }
@@ -2285,7 +2351,8 @@ fun WorkAvatarPickerDialog(
                     }
 
                     1 -> {
-                        // ВКЛАДКА 1: БУСТЕРЫ, СТРАХОВКИ И «ЯЩИК ЗИП ИНЖЕНЕРА» (РУЛЕТКА ЗА 100 💎)
+                        // ВКЛАДКА 1: БУСТЕРЫ, СТРАХОВКИ И «ЯЩИК ЗИП ИНЖЕНЕРА»
+                        val boxPrice = rpgState.config.mysteryBoxPriceCoins.coerceAtLeast(1)
                         LazyColumn(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -2293,7 +2360,7 @@ fun WorkAvatarPickerDialog(
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             item {
-                                val canOpenBox = profile.avatarCoins >= 100
+                                val canOpenBox = profile.avatarCoins >= boxPrice
                                 Surface(
                                     shape = RoundedCornerShape(16.dp),
                                     color = Color(0xFF4C1D95).copy(alpha = 0.14f),
@@ -2316,10 +2383,32 @@ fun WorkAvatarPickerDialog(
                                                     fontWeight = FontWeight.ExtraBold
                                                 )
                                                 Text(
-                                                    text = "Гарантированный приз: редкий/легендарный 3D-аватар (до 350 💎), 3D-рамка или титул, +1 SP, комплект бустеров ×1.5 XP или джекпот 180 💎!",
+                                                    text = "Гарантированный приз: редкий/легендарный 3D-аватар, 3D-рамка или титул, +1 SP, комплект бустеров ×1.5 XP или джекпот 180 💎!",
                                                     style = MaterialTheme.typography.bodySmall,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                                 )
+                                            }
+                                            if (isAdmin) {
+                                                Surface(
+                                                    onClick = {
+                                                        quickEditPriceTarget = AdminQuickPriceTarget(
+                                                            categoryKey = "MYSTERY_BOX",
+                                                            itemId = "mystery_box",
+                                                            titleRu = "Ящик ЗИП инженера",
+                                                            currentPrice = boxPrice
+                                                        )
+                                                    },
+                                                    shape = RoundedCornerShape(6.dp),
+                                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)
+                                                ) {
+                                                    Text(
+                                                        text = "✏️ $boxPrice 💎",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                                                    )
+                                                }
                                             }
                                         }
                                         Button(
@@ -2335,7 +2424,11 @@ fun WorkAvatarPickerDialog(
                                                 .testTag("shop_open_mystery_box_button")
                                         ) {
                                             Text(
-                                                text = if (canOpenBox) "Открыть Ящик ЗИП за 100 💎" else "Нужно 100 💎 (не хватает ${100 - profile.avatarCoins} 💎)",
+                                                text = if (canOpenBox) {
+                                                    "Открыть Ящик ЗИП за $boxPrice 💎"
+                                                } else {
+                                                    "Нужно $boxPrice 💎 (не хватает ${(boxPrice - profile.avatarCoins).coerceAtLeast(1)} 💎)"
+                                                },
                                                 fontWeight = FontWeight.Bold
                                             )
                                         }
@@ -2344,7 +2437,8 @@ fun WorkAvatarPickerDialog(
                             }
 
                             items(ShopConsumableType.entries, key = { it.code }) { cons ->
-                                val canAfford = profile.avatarCoins >= cons.priceCoins
+                                val effectivePrice = rpgState.config.priceForConsumable(cons)
+                                val canAfford = profile.avatarCoins >= effectivePrice
                                 val currentCountLabel = when (cons) {
                                     ShopConsumableType.XP_BOOSTER_SHIFT -> "Активно зарядов: ${profile.inventory.xpBoosterCharges}"
                                     ShopConsumableType.STREAK_SHIELD -> "В запасе жетонов: ${profile.inventory.streakRecoveryTokens}"
@@ -2385,24 +2479,51 @@ fun WorkAvatarPickerDialog(
                                                 color = MaterialTheme.colorScheme.primary
                                             )
                                         }
-                                        Button(
-                                            onClick = {
-                                                onBuyConsumable(cons)
-                                                feedbackNotice = "Приобретено: «${cons.titleRu}» (-${cons.priceCoins} 💎)"
-                                            },
-                                            enabled = canAfford,
-                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                                            modifier = Modifier
-                                                .heightIn(min = 42.dp)
-                                                .testTag("shop_buy_consumable_${cons.code}")
+                                        Column(
+                                            horizontalAlignment = Alignment.End,
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
                                         ) {
-                                            Text(
-                                                text = "💎 ${cons.priceCoins}",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                fontWeight = FontWeight.ExtraBold,
-                                                maxLines = 1,
-                                                softWrap = false
-                                            )
+                                            Button(
+                                                onClick = {
+                                                    onBuyConsumable(cons)
+                                                    feedbackNotice = "Приобретено: «${cons.titleRu}» (-$effectivePrice 💎)"
+                                                },
+                                                enabled = canAfford,
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                                modifier = Modifier
+                                                    .heightIn(min = 42.dp)
+                                                    .testTag("shop_buy_consumable_${cons.code}")
+                                            ) {
+                                                Text(
+                                                    text = "💎 $effectivePrice",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    maxLines = 1,
+                                                    softWrap = false
+                                                )
+                                            }
+                                            if (isAdmin) {
+                                                Surface(
+                                                    onClick = {
+                                                        quickEditPriceTarget = AdminQuickPriceTarget(
+                                                            categoryKey = "CONSUMABLE",
+                                                            itemId = cons.code,
+                                                            titleRu = cons.titleRu,
+                                                            currentPrice = effectivePrice
+                                                        )
+                                                    },
+                                                    shape = RoundedCornerShape(6.dp),
+                                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                                                ) {
+                                                    Text(
+                                                        text = "✏️ Цена",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -2495,7 +2616,8 @@ fun WorkAvatarPickerDialog(
                             }
 
                             items(WorkPerkType.entries, key = { it.code }) { perk ->
-                                val canAfford = profile.avatarCoins >= perk.priceCoins
+                                val effectivePrice = rpgState.config.priceForWorkPerk(perk)
+                                val canAfford = profile.avatarCoins >= effectivePrice
                                 Surface(
                                     shape = RoundedCornerShape(14.dp),
                                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
@@ -2523,24 +2645,51 @@ fun WorkAvatarPickerDialog(
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }
-                                        Button(
-                                            onClick = {
-                                                onRequestWorkPerk(perk)
-                                                feedbackNotice = "Заявка на «${perk.titleRu}» оформлена (-${perk.priceCoins} 💎)"
-                                            },
-                                            enabled = canAfford,
-                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                                            modifier = Modifier
-                                                .heightIn(min = 42.dp)
-                                                .testTag("shop_redeem_perk_${perk.code}")
+                                        Column(
+                                            horizontalAlignment = Alignment.End,
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
                                         ) {
-                                            Text(
-                                                text = "💎 ${perk.priceCoins}",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                fontWeight = FontWeight.ExtraBold,
-                                                maxLines = 1,
-                                                softWrap = false
-                                            )
+                                            Button(
+                                                onClick = {
+                                                    onRequestWorkPerk(perk)
+                                                    feedbackNotice = "Заявка на «${perk.titleRu}» оформлена (-$effectivePrice 💎)"
+                                                },
+                                                enabled = canAfford,
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                                modifier = Modifier
+                                                    .heightIn(min = 42.dp)
+                                                    .testTag("shop_redeem_perk_${perk.code}")
+                                            ) {
+                                                Text(
+                                                    text = "💎 $effectivePrice",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    maxLines = 1,
+                                                    softWrap = false
+                                                )
+                                            }
+                                            if (isAdmin) {
+                                                Surface(
+                                                    onClick = {
+                                                        quickEditPriceTarget = AdminQuickPriceTarget(
+                                                            categoryKey = "PERK",
+                                                            itemId = perk.code,
+                                                            titleRu = perk.titleRu,
+                                                            currentPrice = effectivePrice
+                                                        )
+                                                    },
+                                                    shape = RoundedCornerShape(6.dp),
+                                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                                                ) {
+                                                    Text(
+                                                        text = "✏️ Цена",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -2601,6 +2750,8 @@ fun WorkAvatarPickerDialog(
 
                     3 -> {
                         // ВКЛАДКА 3: КОМАНДНЫЙ ТОТЕМ УЧАСТКА, ПОДДЕРЖКА НАПАРНИКА И ВИЗУАЛЬНЫЙ СТАТУС
+                        val totemStep = rpgState.config.siteTotemStepCoins.coerceAtLeast(10)
+                        val peerGiftCost = rpgState.config.peerGiftPriceCoins.coerceAtLeast(1)
                         LazyColumn(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -2610,10 +2761,10 @@ fun WorkAvatarPickerDialog(
                             // 1. Бригадный тотем участка
                             item {
                                 val pool = rpgState.siteTotemPoolCoins
-                                val target = RpgWorkspaceState.SITE_TOTEM_TARGET_COINS
+                                val target = rpgState.effectiveTotemTargetCoins
                                 val progress = (pool.toFloat() / target.toFloat()).coerceIn(0f, 1f)
                                 val isActive = rpgState.isSiteTotemActive
-                                val canContribute = profile.avatarCoins >= 100
+                                val canContribute = profile.avatarCoins >= totemStep
 
                                 Surface(
                                     shape = RoundedCornerShape(16.dp),
@@ -2653,6 +2804,28 @@ fun WorkAvatarPickerDialog(
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                                 )
                                             }
+                                            if (isAdmin) {
+                                                Surface(
+                                                    onClick = {
+                                                        quickEditPriceTarget = AdminQuickPriceTarget(
+                                                            categoryKey = "TOTEM_STEP",
+                                                            itemId = "totem_step",
+                                                            titleRu = "Шаг взноса в Тотем участка",
+                                                            currentPrice = totemStep
+                                                        )
+                                                    },
+                                                    shape = RoundedCornerShape(6.dp),
+                                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                                                ) {
+                                                    Text(
+                                                        text = "✏️ $totemStep 💎",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                                                    )
+                                                }
+                                            }
                                         }
                                         LinearProgressIndicator(
                                             progress = { progress },
@@ -2665,8 +2838,8 @@ fun WorkAvatarPickerDialog(
                                         )
                                         Button(
                                             onClick = {
-                                                onContributeSiteTotem(100)
-                                                feedbackNotice = "Внесено 100 💎 в Тотем участка (+15 XP и +1 Репутации)!"
+                                                onContributeSiteTotem(totemStep)
+                                                feedbackNotice = "Внесено $totemStep 💎 в Тотем участка (+XP и +1 Репутации)!"
                                             },
                                             enabled = canContribute,
                                             colors = ButtonDefaults.buttonColors(
@@ -2678,7 +2851,7 @@ fun WorkAvatarPickerDialog(
                                                 .testTag("shop_contribute_totem_button")
                                         ) {
                                             Text(
-                                                text = "Внести 100 💎 в Тотем (+15 XP, +1 Реп.)",
+                                                text = "Внести $totemStep 💎 в Тотем (+15 XP, +1 Реп.)",
                                                 fontWeight = FontWeight.Bold
                                             )
                                         }
@@ -2686,17 +2859,46 @@ fun WorkAvatarPickerDialog(
                                 }
                             }
 
-                            // 2. Поддержка напарника («Кофе и респект на смене» за 50 💎)
+                            // 2. Поддержка напарника («Кофе и респект на смене»)
                             if (colleaguesForGift.isNotEmpty()) {
                                 item {
-                                    Text(
-                                        text = "Поддержка напарника (50 💎 → коллеге +30 XP, +2 Реп. и +15 💎):",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold
-                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "Поддержка напарника ($peerGiftCost 💎 → коллеге +30 XP, +2 Реп. и +15 💎):",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        if (isAdmin) {
+                                            Surface(
+                                                onClick = {
+                                                    quickEditPriceTarget = AdminQuickPriceTarget(
+                                                        categoryKey = "PEER_GIFT",
+                                                        itemId = "peer_gift",
+                                                        titleRu = "Поддержка напарника (Кофе и респект)",
+                                                        currentPrice = peerGiftCost
+                                                    )
+                                                },
+                                                shape = RoundedCornerShape(6.dp),
+                                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                                            ) {
+                                                Text(
+                                                    text = "✏️ $peerGiftCost 💎",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                                 items(colleaguesForGift.take(8), key = { "gift_${it.id}" }) { colleague ->
-                                    val canGift = profile.avatarCoins >= 50
+                                    val canGift = profile.avatarCoins >= peerGiftCost
                                     Surface(
                                         shape = RoundedCornerShape(12.dp),
                                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
@@ -2725,7 +2927,7 @@ fun WorkAvatarPickerDialog(
                                             Button(
                                                 onClick = {
                                                     onSendPeerGift(colleague)
-                                                    feedbackNotice = "Отправлена поддержка для ${colleague.shortName} (-50 💎)!"
+                                                    feedbackNotice = "Отправлена поддержка для ${colleague.shortName} (-$peerGiftCost 💎)!"
                                                 },
                                                 enabled = canGift,
                                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
@@ -2734,7 +2936,7 @@ fun WorkAvatarPickerDialog(
                                                     .testTag("shop_peer_gift_${colleague.id}")
                                             ) {
                                                 Text(
-                                                    text = "☕ 50 💎",
+                                                    text = "☕ $peerGiftCost 💎",
                                                     style = MaterialTheme.typography.labelSmall,
                                                     fontWeight = FontWeight.ExtraBold,
                                                     maxLines = 1,
@@ -2756,6 +2958,7 @@ fun WorkAvatarPickerDialog(
                                 )
                             }
                             items(purchasableCatalogItems, key = { "shop_item_${it.id}" }) { item ->
+                                val effectivePrice = rpgState.config.priceForInventoryItem(item)
                                 val owned = item.id in profile.inventory.ownedItemIds
                                 val equipped = when (item.category) {
                                     InventoryItemCategory.BADGE -> profile.inventory.equippedBadgeId == item.id
@@ -2763,7 +2966,7 @@ fun WorkAvatarPickerDialog(
                                     InventoryItemCategory.TITLE -> profile.inventory.equippedTitleId == item.id
                                     InventoryItemCategory.THEME -> profile.inventory.equippedThemeId == item.id
                                 }
-                                val canAfford = profile.avatarCoins >= item.priceCoins
+                                val canAfford = profile.avatarCoins >= effectivePrice
                                 val accent = Color(item.accentHexLong)
 
                                 Surface(
@@ -2801,32 +3004,59 @@ fun WorkAvatarPickerDialog(
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }
-                                        Button(
-                                            onClick = {
-                                                onBuyOrEquipItem(item.id)
-                                                feedbackNotice = if (owned) {
-                                                    "Экипировка обновлена: «${item.nameRu}»"
-                                                } else {
-                                                    "Куплено и надето: «${item.nameRu}» (-${item.priceCoins} 💎)"
-                                                }
-                                            },
-                                            enabled = owned || canAfford,
-                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                            modifier = Modifier
-                                                .heightIn(min = 40.dp)
-                                                .testTag("shop_buy_item_${item.id}")
+                                        Column(
+                                            horizontalAlignment = Alignment.End,
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
                                         ) {
-                                            Text(
-                                                text = when {
-                                                    equipped -> "Снять"
-                                                    owned -> "Надеть"
-                                                    else -> "💎 ${item.priceCoins}"
+                                            Button(
+                                                onClick = {
+                                                    onBuyOrEquipItem(item.id)
+                                                    feedbackNotice = if (owned) {
+                                                        "Экипировка обновлена: «${item.nameRu}»"
+                                                    } else {
+                                                        "Куплено и надето: «${item.nameRu}» (-$effectivePrice 💎)"
+                                                    }
                                                 },
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontWeight = FontWeight.ExtraBold,
-                                                maxLines = 1,
-                                                softWrap = false
-                                            )
+                                                enabled = owned || canAfford,
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                                modifier = Modifier
+                                                    .heightIn(min = 40.dp)
+                                                    .testTag("shop_buy_item_${item.id}")
+                                            ) {
+                                                Text(
+                                                    text = when {
+                                                        equipped -> "Снять"
+                                                        owned -> "Надеть"
+                                                        else -> "💎 $effectivePrice"
+                                                    },
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    maxLines = 1,
+                                                    softWrap = false
+                                                )
+                                            }
+                                            if (isAdmin) {
+                                                Surface(
+                                                    onClick = {
+                                                        quickEditPriceTarget = AdminQuickPriceTarget(
+                                                            categoryKey = "INVENTORY",
+                                                            itemId = item.id,
+                                                            titleRu = item.nameRu,
+                                                            currentPrice = effectivePrice
+                                                        )
+                                                    },
+                                                    shape = RoundedCornerShape(6.dp),
+                                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                                                ) {
+                                                    Text(
+                                                        text = "✏️ $effectivePrice 💎",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -2842,6 +3072,420 @@ fun WorkAvatarPickerDialog(
             }
         }
     )
+
+    quickEditPriceTarget?.let { target ->
+        AdminQuickSinglePriceDialog(
+            target = target,
+            onDismiss = { quickEditPriceTarget = null },
+            onSave = { newPrice ->
+                onAdminUpdateShopPrice(target.categoryKey, target.itemId, newPrice)
+                feedbackNotice = "Цена «${target.titleRu}» обновлена: $newPrice 💎"
+                quickEditPriceTarget = null
+            }
+        )
+    }
+
+    if (showAdminPriceEditor) {
+        AdminShopPriceEditorDialog(
+            config = rpgState.config,
+            onUpdatePrice = { catKey, id, price ->
+                onAdminUpdateShopPrice(catKey, id, price)
+            },
+            onResetAllPrices = {
+                onAdminResetShopPrices()
+                feedbackNotice = "Все цены магазина сброшены по умолчанию"
+            },
+            onDismiss = { showAdminPriceEditor = false }
+        )
+    }
+}
+
+private data class AdminQuickPriceTarget(
+    val categoryKey: String,
+    val itemId: String,
+    val titleRu: String,
+    val currentPrice: Int
+)
+
+@Composable
+private fun AdminQuickSinglePriceDialog(
+    target: AdminQuickPriceTarget,
+    onDismiss: () -> Unit,
+    onSave: (Int) -> Unit
+) {
+    var priceText by remember(target) { mutableStateOf(target.currentPrice.toString()) }
+    val parsed = priceText.trim().toIntOrNull()
+    val isValid = parsed != null && parsed in 0..50_000
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = "Изменить стоимость (💎)",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = target.titleRu,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                OutlinedTextField(
+                    value = priceText,
+                    onValueChange = { priceText = it.filter { ch -> ch.isDigit() } },
+                    label = { Text("Стоимость в кристаллах (💎)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("admin_quick_price_input")
+                )
+                Text(
+                    text = "Укажите 0 💎, чтобы сделать предмет бесплатным (или выдаваемым только за достижение).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { if (parsed != null) onSave(parsed) },
+                enabled = isValid,
+                modifier = Modifier.testTag("admin_quick_price_save_button")
+            ) {
+                Text("Сохранить")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Отмена")
+            }
+        }
+    )
+}
+
+/**
+ * Полноценный редактор цен для Администратора:
+ * Позволяет редактировать стоимость инвентаря, 3D-аватаров, бустеров/расходников, привилегий и командных бонусов.
+ */
+@Composable
+fun AdminShopPriceEditorDialog(
+    config: GamificationConfig,
+    onUpdatePrice: (categoryKey: String, itemId: String, newPriceCoins: Int) -> Unit,
+    onResetAllPrices: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    var editorTab by remember { mutableIntStateOf(0) }
+    var editTarget by remember { mutableStateOf<AdminQuickPriceTarget?>(null) }
+    var savedBanner by remember { mutableStateOf<String?>(null) }
+
+    val tabLabels = listOf(
+        "Инвентарь",
+        "3D-Аватары",
+        "Бустеры и ЗИП",
+        "Привилегии и Команда"
+    )
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+        modifier = Modifier
+            .fillMaxWidth(0.95f)
+            .padding(vertical = 12.dp)
+            .testTag("admin_shop_price_editor_dialog"),
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Управление ценами (Администратор)",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(
+                        onClick = {
+                            onResetAllPrices()
+                            savedBanner = "Все цены возвращены к заводским значениям"
+                        },
+                        modifier = Modifier.testTag("admin_reset_all_prices_button")
+                    ) {
+                        Text("Сбросить всё", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    tabLabels.forEachIndexed { idx, title ->
+                        FilterChip(
+                            selected = editorTab == idx,
+                            onClick = { editorTab = idx },
+                            label = {
+                                Text(
+                                    text = title,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = if (editorTab == idx) FontWeight.Bold else FontWeight.Medium
+                                )
+                            },
+                            modifier = Modifier.testTag("admin_price_tab_$idx")
+                        )
+                    }
+                }
+                savedBanner?.let { msg ->
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = Color(0xFF16A34A).copy(alpha = 0.14f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = msg,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFF16A34A),
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+            }
+        },
+        text = {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 480.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                when (editorTab) {
+                    0 -> {
+                        // Инвентарь (все предметы: титулы, рамки, значки, темы)
+                        items(RpgProgressionEngine.inventoryCatalog, key = { "adm_inv_${it.id}" }) { item ->
+                            val price = config.priceForInventoryItem(item)
+                            AdminPriceRowItem(
+                                title = item.nameRu,
+                                subtitle = "${item.category.titleRu} • ${item.rarity.titleRu} (базовая: ${item.priceCoins} 💎)",
+                                currentPrice = price,
+                                testTag = "admin_price_row_inv_${item.id}",
+                                onClickEdit = {
+                                    editTarget = AdminQuickPriceTarget(
+                                        categoryKey = "INVENTORY",
+                                        itemId = item.id,
+                                        titleRu = "${item.category.titleRu}: ${item.nameRu}",
+                                        currentPrice = price
+                                    )
+                                }
+                            )
+                        }
+                    }
+
+                    1 -> {
+                        // 3D-Аватары
+                        items(RpgProgressionEngine.workAvatarCatalog, key = { "adm_av_${it.id}" }) { preset ->
+                            val price = config.priceForAvatar(preset)
+                            AdminPriceRowItem(
+                                title = preset.titleRu,
+                                subtitle = "${preset.rarity.titleRu} • ${preset.visualStyle.badgeRu} (базовая: ${preset.priceCoins} 💎)",
+                                currentPrice = price,
+                                testTag = "admin_price_row_avatar_${preset.id}",
+                                onClickEdit = {
+                                    editTarget = AdminQuickPriceTarget(
+                                        categoryKey = "AVATAR",
+                                        itemId = preset.id,
+                                        titleRu = "3D-Аватар: ${preset.titleRu}",
+                                        currentPrice = price
+                                    )
+                                }
+                            )
+                        }
+                    }
+
+                    2 -> {
+                        // Ящик ЗИП + Бустеры и расходники
+                        item {
+                            AdminPriceRowItem(
+                                title = "🧰 Ящик ЗИП инженера (Кейс-рулетка)",
+                                subtitle = "Беспроигрышная рулетка с 3D-аватарами, рамками, SP и бустерами (базовая: 100 💎)",
+                                currentPrice = config.mysteryBoxPriceCoins,
+                                testTag = "admin_price_row_mystery_box",
+                                onClickEdit = {
+                                    editTarget = AdminQuickPriceTarget(
+                                        categoryKey = "MYSTERY_BOX",
+                                        itemId = "mystery_box",
+                                        titleRu = "Ящик ЗИП инженера",
+                                        currentPrice = config.mysteryBoxPriceCoins
+                                    )
+                                }
+                            )
+                        }
+                        items(ShopConsumableType.entries, key = { "adm_cons_${it.code}" }) { cons ->
+                            val price = config.priceForConsumable(cons)
+                            AdminPriceRowItem(
+                                title = "${cons.emoji} ${cons.titleRu}",
+                                subtitle = "${cons.subtitleRu} (базовая: ${cons.priceCoins} 💎)",
+                                currentPrice = price,
+                                testTag = "admin_price_row_cons_${cons.code}",
+                                onClickEdit = {
+                                    editTarget = AdminQuickPriceTarget(
+                                        categoryKey = "CONSUMABLE",
+                                        itemId = cons.code,
+                                        titleRu = cons.titleRu,
+                                        currentPrice = price
+                                    )
+                                }
+                            )
+                        }
+                    }
+
+                    3 -> {
+                        // Привилегии, Подарок напарнику, Тотем участка
+                        items(WorkPerkType.entries, key = { "adm_perk_${it.code}" }) { perk ->
+                            val price = config.priceForWorkPerk(perk)
+                            AdminPriceRowItem(
+                                title = "${perk.emoji} ${perk.titleRu}",
+                                subtitle = "${perk.subtitleRu} (базовая: ${perk.priceCoins} 💎)",
+                                currentPrice = price,
+                                testTag = "admin_price_row_perk_${perk.code}",
+                                onClickEdit = {
+                                    editTarget = AdminQuickPriceTarget(
+                                        categoryKey = "PERK",
+                                        itemId = perk.code,
+                                        titleRu = perk.titleRu,
+                                        currentPrice = price
+                                    )
+                                }
+                            )
+                        }
+                        item {
+                            AdminPriceRowItem(
+                                title = "☕ Поддержка напарника («Кофе и респект»)",
+                                subtitle = "Стоимость отправки бонуса коллеге в Рейтинге и Магазине (базовая: 50 💎)",
+                                currentPrice = config.peerGiftPriceCoins,
+                                testTag = "admin_price_row_peer_gift",
+                                onClickEdit = {
+                                    editTarget = AdminQuickPriceTarget(
+                                        categoryKey = "PEER_GIFT",
+                                        itemId = "peer_gift",
+                                        titleRu = "Поддержка напарника",
+                                        currentPrice = config.peerGiftPriceCoins
+                                    )
+                                }
+                            )
+                        }
+                        item {
+                            AdminPriceRowItem(
+                                title = "🔥 Шаг взноса в Бригадный тотем участка",
+                                subtitle = "Разовый взнос сотрудника в общий котёл участка (базовая: 100 💎)",
+                                currentPrice = config.siteTotemStepCoins,
+                                testTag = "admin_price_row_totem_step",
+                                onClickEdit = {
+                                    editTarget = AdminQuickPriceTarget(
+                                        categoryKey = "TOTEM_STEP",
+                                        itemId = "totem_step",
+                                        titleRu = "Шаг взноса в Бригадный тотем",
+                                        currentPrice = config.siteTotemStepCoins
+                                    )
+                                }
+                            )
+                        }
+                        item {
+                            AdminPriceRowItem(
+                                title = "🎯 Цель сбора Бригадного тотема (+15% XP)",
+                                subtitle = "Общая сумма кристаллов для активации баффа участка (базовая: 2000 💎)",
+                                currentPrice = config.siteTotemTargetCoins,
+                                testTag = "admin_price_row_totem_target",
+                                onClickEdit = {
+                                    editTarget = AdminQuickPriceTarget(
+                                        categoryKey = "TOTEM_TARGET",
+                                        itemId = "totem_target",
+                                        titleRu = "Цель сбора Бригадного тотема",
+                                        currentPrice = config.siteTotemTargetCoins
+                                    )
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Готово")
+            }
+        }
+    )
+
+    editTarget?.let { target ->
+        AdminQuickSinglePriceDialog(
+            target = target,
+            onDismiss = { editTarget = null },
+            onSave = { newPrice ->
+                onUpdatePrice(target.categoryKey, target.itemId, newPrice)
+                savedBanner = "Обновлено: «${target.titleRu}» → $newPrice 💎"
+                editTarget = null
+            }
+        )
+    }
+}
+
+@Composable
+private fun AdminPriceRowItem(
+    title: String,
+    subtitle: String,
+    currentPrice: Int,
+    testTag: String,
+    onClickEdit: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable { onClickEdit() }
+            .testTag(testTag)
+    ) {
+        Row(
+            modifier = Modifier.padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            OutlinedButton(
+                onClick = onClickEdit,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                modifier = Modifier.heightIn(min = 36.dp)
+            ) {
+                Text(
+                    text = "✏️ 💎 $currentPrice",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.ExtraBold
+                )
+            }
+        }
+    }
 }
 
 /**
@@ -2870,7 +3514,9 @@ fun RpgProgressionScreen(
     onReviewWorkPerk: (String, String, Boolean) -> Unit = { _, _, _ -> },
     onSendPeerGift: (CorporateEmployee) -> Unit = {},
     onContributeSiteTotem: (Int) -> Unit = {},
-    onOpenMysteryBox: () -> Unit = {}
+    onOpenMysteryBox: () -> Unit = {},
+    onAdminUpdateShopPrice: (String, String, Int) -> Unit = { _, _, _ -> },
+    onAdminResetShopPrices: () -> Unit = {}
 ) {
     val viewerProfile = remember(rpgState, activeEmployee) {
         rpgState.profileForEmployee(activeEmployee)
@@ -2907,6 +3553,7 @@ fun RpgProgressionScreen(
     var showAvatarPicker by remember { mutableStateOf(false) }
     var initialShopDialogTab by remember { mutableIntStateOf(0) }
     var showFullProfileDetailsDialog by remember { mutableStateOf(false) }
+    var showAdminPriceEditorFromScreen by remember { mutableStateOf(false) }
 
     val tabTitles = listOf("Мой прогресс", "Рейтинг", "Инвентарь и Навыки")
 
@@ -2966,10 +3613,11 @@ fun RpgProgressionScreen(
                             text = {
                                 Text(
                                     text = title,
-                                    style = MaterialTheme.typography.labelLarge,
+                                    style = MaterialTheme.typography.labelMedium,
                                     fontWeight = if (selectedTab == index) FontWeight.Bold else FontWeight.Medium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    textAlign = TextAlign.Center,
+                                    lineHeight = 14.sp,
+                                    maxLines = 2
                                 )
                             },
                             modifier = Modifier.testTag("rpg_subtab_$index")
@@ -3038,6 +3686,7 @@ fun RpgProgressionScreen(
                 )
 
                 2 -> RpgInventoryAndSkillsGridTabContent(
+                    viewer = activeEmployee,
                     targetEmployee = targetEmployee,
                     profile = profile,
                     userLevel = userLevel.level,
@@ -3055,6 +3704,8 @@ fun RpgProgressionScreen(
                             showAvatarPicker = true
                         }
                     },
+                    onOpenAdminPriceEditor = { showAdminPriceEditorFromScreen = true },
+                    onAdminUpdateShopPrice = onAdminUpdateShopPrice,
                     onEquipItem = onEquipInventoryItem,
                     onUpgradeSkill = onUpgradeSkill,
                     onRequestReset = { showResetConfirm = true }
@@ -3078,7 +3729,18 @@ fun RpgProgressionScreen(
             onSendPeerGift = onSendPeerGift,
             onContributeSiteTotem = onContributeSiteTotem,
             onOpenMysteryBox = onOpenMysteryBox,
+            onAdminUpdateShopPrice = onAdminUpdateShopPrice,
+            onAdminResetShopPrices = onAdminResetShopPrices,
             onDismiss = { showAvatarPicker = false }
+        )
+    }
+
+    if (showAdminPriceEditorFromScreen) {
+        AdminShopPriceEditorDialog(
+            config = rpgState.config,
+            onUpdatePrice = onAdminUpdateShopPrice,
+            onResetAllPrices = onAdminResetShopPrices,
+            onDismiss = { showAdminPriceEditorFromScreen = false }
         )
     }
 
@@ -3189,7 +3851,9 @@ fun RpgProgressionHubContent(
     onReviewWorkPerk: (String, String, Boolean) -> Unit = { _, _, _ -> },
     onSendPeerGift: (CorporateEmployee) -> Unit = {},
     onContributeSiteTotem: (Int) -> Unit = {},
-    onOpenMysteryBox: () -> Unit = {}
+    onOpenMysteryBox: () -> Unit = {},
+    onAdminUpdateShopPrice: (String, String, Int) -> Unit = { _, _, _ -> },
+    onAdminResetShopPrices: () -> Unit = {}
 ) {
     Box(
         modifier = Modifier
@@ -3215,7 +3879,9 @@ fun RpgProgressionHubContent(
             onReviewWorkPerk = onReviewWorkPerk,
             onSendPeerGift = onSendPeerGift,
             onContributeSiteTotem = onContributeSiteTotem,
-            onOpenMysteryBox = onOpenMysteryBox
+            onOpenMysteryBox = onOpenMysteryBox,
+            onAdminUpdateShopPrice = onAdminUpdateShopPrice,
+            onAdminResetShopPrices = onAdminResetShopPrices
         )
     }
 }
@@ -4309,7 +4975,7 @@ private fun RpgRatingTabContent(
                 val empLevel = RpgProgressionEngine.resolveUserLevel(empProfile.totalXp, rpgState.config)
                 val empStatus = RpgProgressionEngine.resolveUserStatus(emp.role, empLevel.level)
                 val canAdjustEmp = RpgProgressionEngine.canAdjustProgression(viewer)
-
+                val peerGiftCost = rpgState.config.peerGiftPriceCoins.coerceAtLeast(1)
                 val viewerCoins = rpgState.profileForEmployee(viewer).avatarCoins
 
                 CompactEmployeeRatingCard(
@@ -4320,8 +4986,9 @@ private fun RpgRatingTabContent(
                     profile = empProfile,
                     level = empLevel,
                     status = empStatus,
+                    peerGiftCostCoins = peerGiftCost,
                     canAdjust = canAdjustEmp,
-                    canSendPeerGift = emp.id != viewer.id && viewerCoins >= 50,
+                    canSendPeerGift = emp.id != viewer.id && viewerCoins >= peerGiftCost,
                     onClick = {
                         onSelectEmployee(emp.id)
                         onInspectEmployeeInProgressTab(emp.id)
@@ -4453,10 +5120,12 @@ private fun RpgRatingTabContent(
 
 /**
  * Компактная карточка сотрудника для Таба «Рейтинг»:
- * - Убраны тяжелые цветные обводки вокруг карточек
- * - Оставлены только: Аватар с уровнем, Имя (titleMedium Bold), цветной бейдж статуса («Руководитель» и др.) рядом с именем,
+ * - Аватар с уровнем, Имя (titleMedium Bold), цветной бейдж статуса («Руководитель» и др.) рядом с именем,
  *   Должность одной строкой (bodyMedium), Компактный прогресс-бар XP и кол-во SP.
+ * - Для всех сотрудников на карточке отображаются заработанные, купленные, надетые и применённые предметы,
+ *   титулы, 3D-образы, рамки, значки, темы, активные бустеры, купоны привилегий и статусы.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CompactEmployeeRatingCard(
     rankPosition: Int,
@@ -4466,6 +5135,7 @@ private fun CompactEmployeeRatingCard(
     profile: EmployeeRpgProfile,
     level: UserLevel,
     status: UserStatus,
+    peerGiftCostCoins: Int = 50,
     canAdjust: Boolean,
     canSendPeerGift: Boolean = false,
     onClick: () -> Unit,
@@ -4483,6 +5153,33 @@ private fun CompactEmployeeRatingCard(
             raw = employee.siteName,
             fallbackSubdivision = cleanSub
         )
+    }
+
+    val avatarPreset = remember(employee.id, profile.avatarPresetId) {
+        RpgProgressionEngine.resolveAvatarPresetForEmployee(employee, profile)
+    }
+    val equippedTitle = remember(profile.inventory.equippedTitleId) {
+        profile.inventory.equippedTitleId?.let { id ->
+            RpgProgressionEngine.inventoryCatalog.firstOrNull { it.id == id }
+        }
+    }
+    val equippedBadge = remember(profile.inventory.equippedBadgeId) {
+        profile.inventory.equippedBadgeId?.let { id ->
+            RpgProgressionEngine.inventoryCatalog.firstOrNull { it.id == id }
+        }
+    }
+    val equippedFrame = remember(profile.inventory.equippedFrameId) {
+        profile.inventory.equippedFrameId?.let { id ->
+            RpgProgressionEngine.inventoryCatalog.firstOrNull { it.id == id }
+        }
+    }
+    val equippedTheme = remember(profile.inventory.equippedThemeId) {
+        profile.inventory.equippedThemeId?.let { id ->
+            RpgProgressionEngine.inventoryCatalog.firstOrNull { it.id == id }
+        }
+    }
+    val activePerks = remember(profile.perkRedemptions) {
+        profile.perkRedemptions.filter { it.status == WorkPerkStatus.APPROVED || it.status == WorkPerkStatus.PENDING }
     }
 
     val hasGoldenTheme = profile.inventory.equippedThemeId == "item_theme_gold_leader"
@@ -4595,7 +5292,7 @@ private fun CompactEmployeeRatingCard(
                                 modifier = Modifier.testTag("rpg_peer_gift_rating_${employee.id}")
                             ) {
                                 Text(
-                                    text = "☕ 50 💎",
+                                    text = "☕ $peerGiftCostCoins 💎",
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = if (canSendPeerGift) Color(0xFFD97706) else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -4617,6 +5314,107 @@ private fun CompactEmployeeRatingCard(
                             }
                         }
                     }
+                }
+            }
+
+            // Витрина надетых, применённых и заработанных предметов, титулов, образов и статусов сотрудника
+            FlowRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("rpg_rating_card_loadout_${employee.id}"),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                // 1. Надетый Титул (если есть) + 3D-образ аватара
+                if (equippedTitle != null) {
+                    RatingStatusMiniChip(
+                        text = "👑 Титул: «${equippedTitle.nameRu}»",
+                        accentColor = Color(equippedTitle.accentHexLong)
+                    )
+                }
+                RatingStatusMiniChip(
+                    text = if (profile.customAvatarUri.isNotBlank()) {
+                        "📸 Личное фото • «${avatarPreset.titleRu}»"
+                    } else {
+                        "🎭 Образ: «${avatarPreset.titleRu}»"
+                    },
+                    accentColor = Color(avatarPreset.accentHex)
+                )
+
+                // 2. Надетый Значок / Штамп
+                if (equippedBadge != null) {
+                    RatingStatusMiniChip(
+                        text = "🎖 ${equippedBadge.nameRu}",
+                        accentColor = Color(equippedBadge.accentHexLong)
+                    )
+                }
+
+                // 3. Надетая 3D-рамка аватара
+                if (equippedFrame != null) {
+                    RatingStatusMiniChip(
+                        text = "🛡 Рамка: ${equippedFrame.nameRu}",
+                        accentColor = Color(equippedFrame.accentHexLong)
+                    )
+                }
+
+                // 4. Надетая тема карточки (Золотая плашка и др.)
+                if (equippedTheme != null) {
+                    RatingStatusMiniChip(
+                        text = "✨ ${equippedTheme.nameRu}",
+                        accentColor = Color(equippedTheme.accentHexLong)
+                    )
+                }
+
+                // 5. Престиж (если активирован)
+                if (profile.prestige.prestigeLevel > 0) {
+                    RatingStatusMiniChip(
+                        text = "★ ${profile.prestige.emblemTitle.ifBlank { "Престиж ${profile.prestige.prestigeLevel}" }}",
+                        accentColor = Color(0xFFD97706)
+                    )
+                }
+
+                // 6. Применённый бустер опыта ×1.5 XP
+                if (profile.inventory.xpBoosterCharges > 0) {
+                    RatingStatusMiniChip(
+                        text = "⚡ Бустер ×1.5 XP (${profile.inventory.xpBoosterCharges} зар.)",
+                        accentColor = Color(0xFF7C3AED)
+                    )
+                }
+
+                // 7. Купленные / согласованные производственные привилегии
+                activePerks.take(2).forEach { coupon ->
+                    val perkColor = if (coupon.status == WorkPerkStatus.APPROVED) Color(0xFF16A34A) else Color(0xFFD97706)
+                    RatingStatusMiniChip(
+                        text = "${coupon.perkType.emoji} ${coupon.perkType.titleRu}",
+                        accentColor = perkColor
+                    )
+                }
+
+                // 8. Серия без просрочек и уровень Репутации
+                if (profile.streak.currentDays > 0) {
+                    RatingStatusMiniChip(
+                        text = "🔥 Серия ${profile.streak.currentDays} дн.",
+                        accentColor = Color(0xFFEA580C)
+                    )
+                }
+                RatingStatusMiniChip(
+                    text = "🛡 Репутация ${profile.reputation.score}/100 • ${profile.reputation.tierTitleRu}",
+                    accentColor = Color(0xFF0284C7)
+                )
+
+                // 9. Сводка заработанной и купленной коллекции (предметы, ачивки, вклад в Тотем)
+                val unlockedAvatarsCount = profile.unlockedAvatarIds.size.coerceAtLeast(1)
+                val ownedItemsCount = profile.inventory.ownedItemIds.size
+                val achievementsCount = profile.achievements.size
+                RatingStatusMiniChip(
+                    text = "🎒 Предметов: $ownedItemsCount • Образов: $unlockedAvatarsCount • 🏆 Ачивок: $achievementsCount",
+                    accentColor = MaterialTheme.colorScheme.primary
+                )
+                if (profile.totemContributedCoins > 0) {
+                    RatingStatusMiniChip(
+                        text = "🔥 Вклад в Тотем: ${profile.totemContributedCoins} 💎",
+                        accentColor = Color(0xFFD97706)
+                    )
                 }
             }
 
@@ -4643,6 +5441,26 @@ private fun CompactEmployeeRatingCard(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun RatingStatusMiniChip(
+    text: String,
+    accentColor: Color
+) {
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = accentColor.copy(alpha = 0.12f),
+        border = BorderStroke(0.8.dp, accentColor.copy(alpha = 0.35f))
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = accentColor,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+        )
     }
 }
 
@@ -4681,14 +5499,14 @@ private fun RoleStatusBadgeChip(
 /**
  * ТАБ 3: «Инвентарь и Навыки»
  * - Инвентарь переведён в сетку LazyVerticalGrid с 2 колонками.
- * - Карточка предмета: визуальная иконка предмета, чистое название БЕЗ дублирования типа (просто «Знак допуска»),
- *   короткое условие получения, кнопка «Надеть»/«Снять» или иконка замка.
- * - Закрытые (заблокированные) предметы полупрозрачные (opacity 0.5f); условие получения для них раскрывается по клику.
- * - Ниже в этом же табе расположено дерево навыков (5 веток) с фильтрацией по службам.
+ * - Карточка предмета: визуальная иконка предмета, полное название БЕЗ обрезки и полное описание условия/эффекта,
+ *   кнопка «Надеть»/«Снять»/«Купить» или иконка замка.
+ * - Для Администратора доступна кнопка «⚙️ Цены (Админ)» и быстрое редактирование цены любого предмета.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun RpgInventoryAndSkillsGridTabContent(
+    viewer: CorporateEmployee,
     targetEmployee: CorporateEmployee,
     profile: EmployeeRpgProfile,
     userLevel: Int,
@@ -4696,6 +5514,8 @@ private fun RpgInventoryAndSkillsGridTabContent(
     isSelf: Boolean,
     onOpenAvatarPicker: () -> Unit,
     onOpenCrystalShopTab: (Int) -> Unit = {},
+    onOpenAdminPriceEditor: () -> Unit = {},
+    onAdminUpdateShopPrice: (String, String, Int) -> Unit = { _, _, _ -> },
     onEquipItem: (String) -> Unit,
     onUpgradeSkill: (String) -> Unit,
     onRequestReset: () -> Unit
@@ -4705,6 +5525,11 @@ private fun RpgInventoryAndSkillsGridTabContent(
     }
     var selectedService by remember(defaultService) { mutableStateOf(defaultService) }
     var revealedLockedItemIds by remember { mutableStateOf(setOf<String>()) }
+    var quickEditInventoryTarget by remember { mutableStateOf<AdminQuickPriceTarget?>(null) }
+
+    val isAdmin = remember(viewer) {
+        RpgProgressionEngine.canEditShopPrices(viewer)
+    }
 
     val canResetThisSeason = isSelf &&
         profile.skillPointsSpent > 0 &&
@@ -4811,6 +5636,14 @@ private fun RpgInventoryAndSkillsGridTabContent(
                                 label = { Text("🔥 Тотем и Статус") },
                                 modifier = Modifier.testTag("rpg_open_shop_team_chip")
                             )
+                            if (isAdmin) {
+                                FilterChip(
+                                    selected = false,
+                                    onClick = onOpenAdminPriceEditor,
+                                    label = { Text("⚙️ Цены (Админ)") },
+                                    modifier = Modifier.testTag("rpg_open_admin_price_editor_chip")
+                                )
+                            }
                         }
                     }
                 }
@@ -4831,12 +5664,33 @@ private fun RpgInventoryAndSkillsGridTabContent(
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
-                Text(
-                    text = "💎 ${profile.avatarCoins} кристаллов",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = Color(0xFFD97706)
-                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "💎 ${profile.avatarCoins} кристаллов",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color(0xFFD97706)
+                    )
+                    if (isAdmin) {
+                        Surface(
+                            onClick = onOpenAdminPriceEditor,
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                            modifier = Modifier.testTag("rpg_inventory_admin_prices_button")
+                        ) {
+                            Text(
+                                text = "⚙️ Цены",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
             }
         }
 
@@ -4845,6 +5699,7 @@ private fun RpgInventoryAndSkillsGridTabContent(
             items = RpgProgressionEngine.inventoryCatalog,
             key = { it.id }
         ) { item ->
+            val effectivePrice = rpgState.config.priceForInventoryItem(item)
             val owned = item.id in profile.inventory.ownedItemIds
             val equipped = when (item.category) {
                 InventoryItemCategory.BADGE -> profile.inventory.equippedBadgeId == item.id
@@ -4856,10 +5711,12 @@ private fun RpgInventoryAndSkillsGridTabContent(
 
             InventoryGridItemCard(
                 item = item,
+                effectivePriceCoins = effectivePrice,
                 owned = owned,
                 equipped = equipped,
                 isSelf = isSelf,
-                canAffordPurchase = profile.avatarCoins >= item.priceCoins && item.priceCoins > 0,
+                isAdmin = isAdmin,
+                canAffordPurchase = profile.avatarCoins >= effectivePrice && effectivePrice > 0,
                 showLockedCondition = showLockedCondition,
                 onToggleRevealCondition = {
                     revealedLockedItemIds = if (showLockedCondition) {
@@ -4868,7 +5725,15 @@ private fun RpgInventoryAndSkillsGridTabContent(
                         revealedLockedItemIds + item.id
                     }
                 },
-                onEquip = { onEquipItem(item.id) }
+                onEquip = { onEquipItem(item.id) },
+                onAdminEditPrice = {
+                    quickEditInventoryTarget = AdminQuickPriceTarget(
+                        categoryKey = "INVENTORY",
+                        itemId = item.id,
+                        titleRu = "${item.category.titleRu}: ${item.nameRu}",
+                        currentPrice = effectivePrice
+                    )
+                }
             )
         }
 
@@ -5078,25 +5943,39 @@ private fun RpgInventoryAndSkillsGridTabContent(
             }
         }
     }
+
+    quickEditInventoryTarget?.let { target ->
+        AdminQuickSinglePriceDialog(
+            target = target,
+            onDismiss = { quickEditInventoryTarget = null },
+            onSave = { newPrice ->
+                onAdminUpdateShopPrice(target.categoryKey, target.itemId, newPrice)
+                quickEditInventoryTarget = null
+            }
+        )
+    }
 }
 
 /**
  * Карточка предмета в 2-колоночной сетке инвентаря (LazyVerticalGrid):
  * - Визуальная иконка предмета
- * - Чистое название БЕЗ дублирования типа (только `item.nameRu`, например «Знак допуска»)
- * - Полупрозрачность (alpha = 0.5f) для закрытых предметов и показ условия получения по клику
- * - Кнопка «Надеть» / «Снять» или иконка замка
+ * - Полное название `item.nameRu` и полное описание `item.descriptionRu` БЕЗ обрезки (`maxLines` снят),
+ *   чтобы весь текст предмета был виден на карточке полностью.
+ * - Для Администратора — кнопка быстрого изменения цены прямо на карточке.
  */
 @Composable
 private fun InventoryGridItemCard(
     item: InventoryItem,
+    effectivePriceCoins: Int = item.priceCoins,
     owned: Boolean,
     equipped: Boolean,
     isSelf: Boolean,
+    isAdmin: Boolean = false,
     canAffordPurchase: Boolean = false,
     showLockedCondition: Boolean,
     onToggleRevealCondition: () -> Unit,
-    onEquip: () -> Unit
+    onEquip: () -> Unit,
+    onAdminEditPrice: () -> Unit = {}
 ) {
     val itemAccent = Color(item.accentHexLong)
     val itemIcon: ImageVector = when (item.category) {
@@ -5105,7 +5984,7 @@ private fun InventoryGridItemCard(
         InventoryItemCategory.TITLE -> Icons.Default.WorkspacePremium
         InventoryItemCategory.THEME -> Icons.Default.Badge
     }
-    val isPurchasableWithCoins = !owned && item.priceCoins > 0
+    val isPurchasableWithCoins = !owned && effectivePriceCoins > 0
 
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -5120,7 +5999,7 @@ private fun InventoryGridItemCard(
         ),
         modifier = Modifier
             .fillMaxWidth()
-            .alpha(if (owned) 1f else if (isPurchasableWithCoins) 0.85f else 0.5f)
+            .alpha(if (owned) 1f else if (isPurchasableWithCoins) 0.92f else 0.65f)
             .clip(RoundedCornerShape(16.dp))
             .clickable {
                 if (owned && isSelf) {
@@ -5134,8 +6013,8 @@ private fun InventoryGridItemCard(
             .testTag("rpg_inventory_card_${item.id}")
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -5144,7 +6023,7 @@ private fun InventoryGridItemCard(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(38.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .background(
                             if (owned || isPurchasableWithCoins) itemAccent.copy(alpha = 0.16f)
@@ -5156,70 +6035,81 @@ private fun InventoryGridItemCard(
                         imageVector = itemIcon,
                         contentDescription = item.nameRu,
                         tint = if (owned || isPurchasableWithCoins) itemAccent else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(22.dp)
+                        modifier = Modifier.size(21.dp)
                     )
                 }
 
-                if (!owned) {
-                    if (isPurchasableWithCoins) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (!owned) {
+                        if (isPurchasableWithCoins) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = Color(0xFFD97706).copy(alpha = 0.16f)
+                            ) {
+                                Text(
+                                    text = "💎 $effectivePriceCoins",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = Color(0xFFD97706),
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        } else {
+                            Icon(
+                                imageVector = Icons.Default.Lock,
+                                contentDescription = "Заблокировано",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    } else if (equipped) {
                         Surface(
                             shape = RoundedCornerShape(6.dp),
-                            color = Color(0xFFD97706).copy(alpha = 0.16f)
+                            color = itemAccent.copy(alpha = 0.16f)
                         ) {
                             Text(
-                                text = "💎 ${item.priceCoins}",
+                                text = "Надето",
                                 style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = Color(0xFFD97706),
+                                fontWeight = FontWeight.Bold,
+                                color = itemAccent,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                             )
                         }
-                    } else {
-                        Icon(
-                            imageVector = Icons.Default.Lock,
-                            contentDescription = "Заблокировано",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
-                        )
                     }
-                } else if (equipped) {
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = itemAccent.copy(alpha = 0.16f)
-                    ) {
-                        Text(
-                            text = "Надето",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = itemAccent,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
+
+                    if (isAdmin) {
+                        Surface(
+                            onClick = onAdminEditPrice,
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                            modifier = Modifier.testTag("admin_edit_inv_price_${item.id}")
+                        ) {
+                            Text(
+                                text = "✏️",
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                            )
+                        }
                     }
                 }
             }
 
-            // Название предмета без дублирования категории («Знак допуска» вместо «Знак допуска • Значок»)
+            // Полное название предмета без обрезки
             Text(
                 text = item.nameRu,
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                color = MaterialTheme.colorScheme.onSurface
             )
 
-            // Короткое условие получения (для открытых и продаваемых за 💎 всегда видно, для закрытых ачивок — по клику)
+            // Полное описание предмета и условия получения (всегда видно полностью без многоточия)
             Text(
-                text = if (owned || isPurchasableWithCoins || showLockedCondition) {
-                    item.descriptionRu
-                } else {
-                    "Нажмите, чтобы узнать условие"
-                },
+                text = item.descriptionRu,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.heightIn(min = 32.dp)
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
             if (owned && isSelf) {
@@ -5248,7 +6138,7 @@ private fun InventoryGridItemCard(
                         .testTag("rpg_buy_item_${item.id}")
                 ) {
                     Text(
-                        text = "Купить • 💎 ${item.priceCoins}",
+                        text = "Купить • 💎 $effectivePriceCoins",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1

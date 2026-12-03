@@ -2589,6 +2589,106 @@ class ExampleUnitTest {
         ).getOrThrow()
         assertTrue(boxMsg.contains("Ящик ЗИП открыт"))
         assertTrue(afterBoxState.profileForEmployee(workerSameSite).avatarCoins >= 1720)
+
+        // 8. Verify "Кандидат на премию / Доску почёта ЛПДС" is removed from WorkPerkType
+        assertEquals(4, com.example.domain.rpg.WorkPerkType.entries.size)
+        assertTrue(com.example.domain.rpg.WorkPerkType.entries.none {
+            it.titleRu.contains("Кандидат на премию", ignoreCase = true) ||
+                it.titleRu.contains("Доску почета", ignoreCase = true) ||
+                it.titleRu.contains("Доску почёта", ignoreCase = true)
+        })
+
+        // 9. Verify Administrator price editing for inventory, avatars, boosters, perks, mystery box, peer gift, and totem
+        val adminActor = itrSameSite.copy(
+            id = "emp_admin_uesaitm",
+            fullName = "Старшинов Максим Юрьевич",
+            shortName = "Старшинов М.Ю.",
+            role = CorporateRole.ADMIN
+        )
+        assertFalse(RpgProgressionEngine.canEditShopPrices(workerSameSite))
+        assertFalse(RpgProgressionEngine.canEditShopPrices(itrSameSite))
+        assertTrue(RpgProgressionEngine.canEditShopPrices(adminActor))
+
+        val nonAdminAttempt = RpgProgressionEngine.updateSingleShopPriceByAdmin(
+            state = afterBoxState,
+            actor = itrSameSite,
+            categoryKey = "INVENTORY",
+            itemId = "item_title_metran_keeper",
+            newPriceCoins = 55
+        )
+        assertTrue(nonAdminAttempt.isFailure)
+
+        var pricedState = RpgProgressionEngine.updateSingleShopPriceByAdmin(
+            state = afterBoxState,
+            actor = adminActor,
+            categoryKey = "INVENTORY",
+            itemId = "item_title_metran_keeper",
+            newPriceCoins = 55
+        ).getOrThrow().first
+        pricedState = RpgProgressionEngine.updateSingleShopPriceByAdmin(
+            state = pricedState,
+            actor = adminActor,
+            categoryKey = "AVATAR",
+            itemId = "av_plc_shaman",
+            newPriceCoins = 199
+        ).getOrThrow().first
+        pricedState = RpgProgressionEngine.updateSingleShopPriceByAdmin(
+            state = pricedState,
+            actor = adminActor,
+            categoryKey = "CONSUMABLE",
+            itemId = com.example.domain.rpg.ShopConsumableType.XP_BOOSTER_SHIFT.code,
+            newPriceCoins = 45
+        ).getOrThrow().first
+        pricedState = RpgProgressionEngine.updateSingleShopPriceByAdmin(
+            state = pricedState,
+            actor = adminActor,
+            categoryKey = "PERK",
+            itemId = com.example.domain.rpg.WorkPerkType.ROUTE_CHOICE.code,
+            newPriceCoins = 180
+        ).getOrThrow().first
+        pricedState = RpgProgressionEngine.updateSingleShopPriceByAdmin(
+            state = pricedState,
+            actor = adminActor,
+            categoryKey = "MYSTERY_BOX",
+            itemId = "mystery_box",
+            newPriceCoins = 75
+        ).getOrThrow().first
+        pricedState = RpgProgressionEngine.updateSingleShopPriceByAdmin(
+            state = pricedState,
+            actor = adminActor,
+            categoryKey = "PEER_GIFT",
+            itemId = "peer_gift",
+            newPriceCoins = 35
+        ).getOrThrow().first
+
+        val metranItem = RpgProgressionEngine.inventoryCatalog.first { it.id == "item_title_metran_keeper" }
+        val plcShamanAvatar = RpgProgressionEngine.workAvatarCatalog.first { it.id == "av_plc_shaman" }
+        assertEquals(55, pricedState.config.priceForInventoryItem(metranItem))
+        assertEquals(199, pricedState.config.priceForAvatar(plcShamanAvatar))
+        assertEquals(45, pricedState.config.priceForConsumable(com.example.domain.rpg.ShopConsumableType.XP_BOOSTER_SHIFT))
+        assertEquals(180, pricedState.config.priceForWorkPerk(com.example.domain.rpg.WorkPerkType.ROUTE_CHOICE))
+        assertEquals(75, pricedState.config.mysteryBoxPriceCoins)
+        assertEquals(35, pricedState.config.peerGiftPriceCoins)
+
+        // Buying inventory item uses the custom admin price (55 crystals instead of default 110)
+        val coinsBeforeCustomBuy = pricedState.profileForEmployee(workerSameSite).avatarCoins
+        val (afterCustomBuyState, _) = RpgProgressionEngine.purchaseOrEquipInventoryItem(
+            state = pricedState,
+            employee = workerSameSite,
+            itemId = "item_title_metran_keeper"
+        ).getOrThrow()
+        assertEquals(coinsBeforeCustomBuy - 55, afterCustomBuyState.profileForEmployee(workerSameSite).avatarCoins)
+
+        // Resetting all prices restores defaults
+        val (resetState, _) = RpgProgressionEngine.resetAllShopPricesByAdmin(
+            state = afterCustomBuyState,
+            actor = adminActor
+        ).getOrThrow()
+        assertEquals(110, resetState.config.priceForInventoryItem(metranItem))
+        assertEquals(220, resetState.config.priceForAvatar(plcShamanAvatar))
+        assertEquals(80, resetState.config.priceForConsumable(com.example.domain.rpg.ShopConsumableType.XP_BOOSTER_SHIFT))
+        assertEquals(100, resetState.config.mysteryBoxPriceCoins)
+        assertEquals(50, resetState.config.peerGiftPriceCoins)
     }
 }
 

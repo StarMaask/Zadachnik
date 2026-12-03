@@ -481,6 +481,22 @@ object LocalWorkspaceStore {
                     )
                 }
                 put("priorityRules", prioObj)
+                put("customAvatarPrices", JSONObject().apply {
+                    state.config.customAvatarPrices.forEach { (k, v) -> put(k, v) }
+                })
+                put("customInventoryPrices", JSONObject().apply {
+                    state.config.customInventoryPrices.forEach { (k, v) -> put(k, v) }
+                })
+                put("customConsumablePrices", JSONObject().apply {
+                    state.config.customConsumablePrices.forEach { (k, v) -> put(k, v) }
+                })
+                put("customWorkPerkPrices", JSONObject().apply {
+                    state.config.customWorkPerkPrices.forEach { (k, v) -> put(k, v) }
+                })
+                put("peerGiftPriceCoins", state.config.peerGiftPriceCoins)
+                put("siteTotemStepCoins", state.config.siteTotemStepCoins)
+                put("siteTotemTargetCoins", state.config.siteTotemTargetCoins)
+                put("mysteryBoxPriceCoins", state.config.mysteryBoxPriceCoins)
             }
             put("config", cfgObj)
             put("season", JSONObject().apply {
@@ -649,6 +665,18 @@ object LocalWorkspaceStore {
                     }
                 }
             }
+            fun parsePriceMap(obj: JSONObject?): Map<String, Int> {
+                if (obj == null) return emptyMap()
+                val res = linkedMapOf<String, Int>()
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    if (k.isNotBlank()) {
+                        res[k] = obj.optInt(k, 0).coerceAtLeast(0)
+                    }
+                }
+                return res
+            }
             val config = com.example.domain.rpg.GamificationConfig(
                 priorityRules = defaultRules,
                 onTimeBonusRate = cfgObj?.optDouble("onTimeBonusRate", 0.20) ?: 0.20,
@@ -664,7 +692,15 @@ object LocalWorkspaceStore {
                 streakTier3Multiplier = cfgObj?.optDouble("streakTier3Multiplier", 1.50) ?: 1.50,
                 levelCurveBaseXp = cfgObj?.optDouble("levelCurveBaseXp", 45.0) ?: 45.0,
                 maxLevel = cfgObj?.optInt("maxLevel", 20) ?: 20,
-                seasonalResetSpPenalty = cfgObj?.optInt("seasonalResetSpPenalty", 1) ?: 1
+                seasonalResetSpPenalty = cfgObj?.optInt("seasonalResetSpPenalty", 1) ?: 1,
+                customAvatarPrices = parsePriceMap(cfgObj?.optJSONObject("customAvatarPrices")),
+                customInventoryPrices = parsePriceMap(cfgObj?.optJSONObject("customInventoryPrices")),
+                customConsumablePrices = parsePriceMap(cfgObj?.optJSONObject("customConsumablePrices")),
+                customWorkPerkPrices = parsePriceMap(cfgObj?.optJSONObject("customWorkPerkPrices")),
+                peerGiftPriceCoins = cfgObj?.optInt("peerGiftPriceCoins", 50) ?: 50,
+                siteTotemStepCoins = cfgObj?.optInt("siteTotemStepCoins", 100) ?: 100,
+                siteTotemTargetCoins = cfgObj?.optInt("siteTotemTargetCoins", 2000) ?: 2000,
+                mysteryBoxPriceCoins = cfgObj?.optInt("mysteryBoxPriceCoins", 100) ?: 100
             )
             val sObj = root.optJSONObject("season")
             val season = if (sObj != null) {
@@ -997,7 +1033,19 @@ object LocalWorkspaceStore {
             .sortedByDescending { it.createdAtMillis }
             .take(400)
 
+        val mergedConfig = remote.config.copy(
+            customAvatarPrices = remote.config.customAvatarPrices + local.config.customAvatarPrices,
+            customInventoryPrices = remote.config.customInventoryPrices + local.config.customInventoryPrices,
+            customConsumablePrices = remote.config.customConsumablePrices + local.config.customConsumablePrices,
+            customWorkPerkPrices = remote.config.customWorkPerkPrices + local.config.customWorkPerkPrices,
+            peerGiftPriceCoins = if (local.config.peerGiftPriceCoins != 50) local.config.peerGiftPriceCoins else remote.config.peerGiftPriceCoins,
+            siteTotemStepCoins = if (local.config.siteTotemStepCoins != 100) local.config.siteTotemStepCoins else remote.config.siteTotemStepCoins,
+            siteTotemTargetCoins = if (local.config.siteTotemTargetCoins != 2000) local.config.siteTotemTargetCoins else remote.config.siteTotemTargetCoins,
+            mysteryBoxPriceCoins = if (local.config.mysteryBoxPriceCoins != 100) local.config.mysteryBoxPriceCoins else remote.config.mysteryBoxPriceCoins
+        )
+
         return remote.copy(
+            config = mergedConfig,
             profiles = mergedProfiles,
             transactions = mergedTransactions,
             siteTotemPoolCoins = maxOf(local.siteTotemPoolCoins, remote.siteTotemPoolCoins)

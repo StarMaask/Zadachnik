@@ -1043,7 +1043,9 @@ fun MainFeatureScreen(
                                 onReviewWorkPerk = viewModel::reviewWorkPerk,
                                 onSendPeerGift = viewModel::sendPeerSupportGift,
                                 onContributeSiteTotem = viewModel::contributeSiteTotem,
-                                onOpenMysteryBox = viewModel::openMysteryBox
+                                onOpenMysteryBox = viewModel::openMysteryBox,
+                                onAdminUpdateShopPrice = viewModel::updateShopPriceByAdmin,
+                                onAdminResetShopPrices = viewModel::resetShopPricesByAdmin
                             )
                         }
                         MainNavDestination.ADMIN -> {

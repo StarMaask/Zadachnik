@@ -2075,20 +2075,112 @@ object RpgProgressionEngine {
 
     /**
      * Проверяет, открыт ли аватар у сотрудника:
-     * бесплатные стартовые образы (priceCoins == 0), дефолтный образ сотрудника,
+     * бесплатные стартовые образы (priceCoins == 0 с учётом настроек администратора), дефолтный образ сотрудника,
      * уже надетый или купленный за кристаллы (в списке unlockedAvatarIds).
      */
     fun isAvatarUnlocked(
         employee: CorporateEmployee,
         profile: EmployeeRpgProfile,
-        presetId: String
+        presetId: String,
+        config: GamificationConfig = GamificationConfig()
     ): Boolean {
         val preset = resolveAvatarPreset(presetId) ?: return false
-        if (preset.priceCoins <= 0) return true
+        if (config.priceForAvatar(preset) <= 0) return true
         if (presetId in profile.unlockedAvatarIds) return true
         if (profile.avatarPresetId == presetId) return true
         if (defaultAvatarPresetForEmployee(employee).id == presetId) return true
         return false
+    }
+
+    fun canEditShopPrices(actor: CorporateEmployee): Boolean =
+        actor.role == CorporateRole.ADMIN
+
+    /**
+     * Изменение стоимости любого предмета инвентаря, 3D-аватара, бустера, привилегии или командной механики администратором.
+     */
+    fun updateSingleShopPriceByAdmin(
+        state: RpgWorkspaceState,
+        actor: CorporateEmployee,
+        categoryKey: String,
+        itemId: String,
+        newPriceCoins: Int
+    ): Result<Pair<RpgWorkspaceState, String>> {
+        if (!canEditShopPrices(actor)) {
+            return Result.failure(IllegalAccessException("Редактирование стоимости доступно только Администратору"))
+        }
+        val cleanPrice = newPriceCoins.coerceIn(0, 50_000)
+        val cfg = state.config
+        val (updatedConfig, label) = when (categoryKey.uppercase()) {
+            "AVATAR" -> {
+                val preset = resolveAvatarPreset(itemId)
+                    ?: return Result.failure(IllegalArgumentException("Аватар не найден"))
+                cfg.copy(customAvatarPrices = cfg.customAvatarPrices + (preset.id to cleanPrice)) to
+                    "Аватар «${preset.titleRu}»: $cleanPrice 💎"
+            }
+            "INVENTORY" -> {
+                val item = inventoryCatalog.firstOrNull { it.id == itemId }
+                    ?: return Result.failure(IllegalArgumentException("Предмет инвентаря не найден"))
+                cfg.copy(customInventoryPrices = cfg.customInventoryPrices + (item.id to cleanPrice)) to
+                    "Предмет «${item.nameRu}»: $cleanPrice 💎"
+            }
+            "CONSUMABLE" -> {
+                val cons = ShopConsumableType.fromCode(itemId)
+                    ?: return Result.failure(IllegalArgumentException("Бустер/расходник не найден"))
+                cfg.copy(customConsumablePrices = cfg.customConsumablePrices + (cons.code to cleanPrice)) to
+                    "Расходник «${cons.titleRu}»: $cleanPrice 💎"
+            }
+            "PERK" -> {
+                val perk = WorkPerkType.fromCode(itemId)
+                    ?: return Result.failure(IllegalArgumentException("Привилегия не найдена"))
+                cfg.copy(customWorkPerkPrices = cfg.customWorkPerkPrices + (perk.code to cleanPrice)) to
+                    "Привилегия «${perk.titleRu}»: $cleanPrice 💎"
+            }
+            "PEER_GIFT" -> {
+                cfg.copy(peerGiftPriceCoins = cleanPrice.coerceAtLeast(1)) to
+                    "Поддержка напарника: ${cleanPrice.coerceAtLeast(1)} 💎"
+            }
+            "TOTEM_STEP" -> {
+                cfg.copy(siteTotemStepCoins = cleanPrice.coerceAtLeast(10)) to
+                    "Шаг вклада в Бригадный тотем: ${cleanPrice.coerceAtLeast(10)} 💎"
+            }
+            "TOTEM_TARGET" -> {
+                cfg.copy(siteTotemTargetCoins = cleanPrice.coerceAtLeast(100)) to
+                    "Цель Бригадного тотема участка: ${cleanPrice.coerceAtLeast(100)} 💎"
+            }
+            "MYSTERY_BOX" -> {
+                cfg.copy(mysteryBoxPriceCoins = cleanPrice.coerceAtLeast(1)) to
+                    "Ящик ЗИП инженера: ${cleanPrice.coerceAtLeast(1)} 💎"
+            }
+            else -> return Result.failure(IllegalArgumentException("Неизвестная категория цены: $categoryKey"))
+        }
+        return Result.success(
+            state.copy(config = updatedConfig) to "Обновлена стоимость — $label"
+        )
+    }
+
+    /**
+     * Сброс всех изменённых цен магазина и инвентаря к значениям по умолчанию (Администратор).
+     */
+    fun resetAllShopPricesByAdmin(
+        state: RpgWorkspaceState,
+        actor: CorporateEmployee
+    ): Result<Pair<RpgWorkspaceState, String>> {
+        if (!canEditShopPrices(actor)) {
+            return Result.failure(IllegalAccessException("Сброс цен доступен только Администратору"))
+        }
+        val resetConfig = state.config.copy(
+            customAvatarPrices = emptyMap(),
+            customInventoryPrices = emptyMap(),
+            customConsumablePrices = emptyMap(),
+            customWorkPerkPrices = emptyMap(),
+            peerGiftPriceCoins = 50,
+            siteTotemStepCoins = 100,
+            siteTotemTargetCoins = RpgWorkspaceState.SITE_TOTEM_TARGET_COINS,
+            mysteryBoxPriceCoins = 100
+        )
+        return Result.success(
+            state.copy(config = resetConfig) to "Все цены магазина, аватаров и инвентаря сброшены к стандартным значениям"
+        )
     }
 
     fun setEmployeeAvatar(
@@ -2143,14 +2235,14 @@ object RpgProgressionEngine {
         val preset = resolveAvatarPreset(avatarPresetId)
             ?: return Result.failure(IllegalArgumentException("Образ не найден"))
         val currentProfile = state.profileForEmployee(employee)
-        val alreadyUnlocked = isAvatarUnlocked(employee, currentProfile, preset.id)
+        val alreadyUnlocked = isAvatarUnlocked(employee, currentProfile, preset.id, state.config)
 
         if (alreadyUnlocked) {
             val next = setEmployeeAvatar(state, employee.id, preset.id, "", effectiveEmail)
             return Result.success(next to "Выбран образ: «${preset.titleRu}»")
         }
 
-        val price = preset.priceCoins
+        val price = state.config.priceForAvatar(preset)
         if (currentProfile.avatarCoins < price) {
             val deficit = price - currentProfile.avatarCoins
             return Result.failure(
@@ -2220,20 +2312,21 @@ object RpgProgressionEngine {
             return Result.success(working to "Экипировка обновлена: «${item.nameRu}»")
         }
 
-        if (item.priceCoins <= 0) {
+        val itemPrice = working.config.priceForInventoryItem(item)
+        if (itemPrice <= 0 && item.id !in working.config.customInventoryPrices) {
             return Result.failure(
                 IllegalStateException("Предмет «${item.nameRu}» открывается за выполнение достижений или квестов (${item.descriptionRu})")
             )
         }
 
-        if (profile.avatarCoins < item.priceCoins) {
-            val deficit = item.priceCoins - profile.avatarCoins
+        if (profile.avatarCoins < itemPrice) {
+            val deficit = itemPrice - profile.avatarCoins
             return Result.failure(
-                IllegalStateException("Недостаточно кристаллов для «${item.nameRu}»: нужно ${item.priceCoins} 💎 (не хватает $deficit 💎)")
+                IllegalStateException("Недостаточно кристаллов для «${item.nameRu}»: нужно $itemPrice 💎 (не хватает $deficit 💎)")
             )
         }
 
-        val nextCoins = (profile.avatarCoins - item.priceCoins).coerceAtLeast(0)
+        val nextCoins = (profile.avatarCoins - itemPrice).coerceAtLeast(0)
         val nextOwned = (profile.inventory.ownedItemIds + item.id).distinct()
         val updatedInv = when (item.category) {
             InventoryItemCategory.BADGE -> profile.inventory.copy(ownedItemIds = nextOwned, equippedBadgeId = item.id)
@@ -2252,15 +2345,15 @@ object RpgProgressionEngine {
             employeeName = employee.shortName,
             taskTitle = item.nameRu,
             type = XpTransactionType.SHOP_PURCHASE,
-            coinsDelta = -item.priceCoins,
-            appliedMultipliersSummary = "${item.category.titleRu} • -${item.priceCoins} 💎",
-            reason = "Куплен и надет предмет «${item.nameRu}» за ${item.priceCoins} 💎",
+            coinsDelta = -itemPrice,
+            appliedMultipliersSummary = "${item.category.titleRu} • -$itemPrice 💎",
+            reason = "Куплен и надет предмет «${item.nameRu}» за $itemPrice 💎",
             actorId = employee.id,
             actorName = employee.shortName
         )
         working = working.copy(transactions = (listOf(tx) + working.transactions).take(400))
         return Result.success(
-            working to "Куплен и надет предмет «${item.nameRu}» (-${item.priceCoins} 💎, остаток: $nextCoins 💎)"
+            working to "Куплен и надет предмет «${item.nameRu}» (-$itemPrice 💎, остаток: $nextCoins 💎)"
         )
     }
 
@@ -2274,7 +2367,7 @@ object RpgProgressionEngine {
     ): Result<Pair<RpgWorkspaceState, String>> {
         var working = ensureProfile(state, employee.id, employee.email)
         val profile = working.profileForEmployee(employee)
-        val price = consumable.priceCoins
+        val price = working.config.priceForConsumable(consumable)
 
         if (profile.avatarCoins < price) {
             val deficit = price - profile.avatarCoins
@@ -2404,7 +2497,7 @@ object RpgProgressionEngine {
     ): Result<Pair<RpgWorkspaceState, String>> {
         var working = ensureProfile(state, employee.id, employee.email)
         val profile = working.profileForEmployee(employee)
-        val price = perk.priceCoins
+        val price = working.config.priceForWorkPerk(perk)
 
         if (profile.avatarCoins < price) {
             val deficit = price - profile.avatarCoins
@@ -2519,8 +2612,8 @@ object RpgProgressionEngine {
     }
 
     /**
-     * Командное взаимодействие «Поддержка напарника» (50 💎):
-     * Отправитель тратит 50 💎, коллега получает +30 XP, +2 к репутации и +15 💎.
+     * Командное взаимодействие «Поддержка напарника»:
+     * Отправитель тратит кристаллы, коллега получает +30 XP, +2 к репутации и +15 💎.
      */
     fun sendPeerSupportGift(
         state: RpgWorkspaceState,
@@ -2531,7 +2624,7 @@ object RpgProgressionEngine {
         if (sender.id == recipient.id) {
             return Result.failure(IllegalArgumentException("Выберите коллегу для отправки подарка"))
         }
-        val cost = 50
+        val cost = state.config.peerGiftPriceCoins.coerceAtLeast(0)
         var working = ensureProfile(ensureProfile(state, sender.id, sender.email), recipient.id, recipient.email)
         val senderProfile = working.profileForEmployee(sender)
         if (senderProfile.avatarCoins < cost) {
@@ -2597,15 +2690,15 @@ object RpgProgressionEngine {
     }
 
     /**
-     * Вклад в «Бригадный тотем участка» (шаг 100 💎, цель 2000 💎).
-     * Даёт сотруднику +15 XP и +1 к репутации сразу, а при достижении 2000 💎 включает +15% XP всему участку.
+     * Вклад в «Бригадный тотем участка».
+     * Даёт сотруднику +15 XP и +1 к репутации сразу, а при достижении целевого пула включает +15% XP всему участку.
      */
     fun contributeToSiteTotem(
         state: RpgWorkspaceState,
         employee: CorporateEmployee,
-        amountCoins: Int = 100
+        amountCoins: Int = state.config.siteTotemStepCoins
     ): Result<Pair<RpgWorkspaceState, String>> {
-        val cleanAmount = amountCoins.coerceAtLeast(50)
+        val cleanAmount = amountCoins.coerceAtLeast(10)
         var working = ensureProfile(state, employee.id, employee.email)
         val profile = working.profileForEmployee(employee)
         if (profile.avatarCoins < cleanAmount) {
@@ -2617,6 +2710,7 @@ object RpgProgressionEngine {
         val nowMillis = System.currentTimeMillis()
         val oldLevel = resolveUserLevel(profile.totalXp, working.config).level
         val nextPool = working.siteTotemPoolCoins + cleanAmount
+        val targetPool = working.effectiveTotemTargetCoins
         val updatedProfile = profile.copy(
             totemContributedCoins = profile.totemContributedCoins + cleanAmount
         )
@@ -2633,7 +2727,7 @@ object RpgProgressionEngine {
             xpDelta = 15,
             reputationDelta = 1,
             coinsDelta = -cleanAmount,
-            appliedMultipliersSummary = "Пул участка: $nextPool/${RpgWorkspaceState.SITE_TOTEM_TARGET_COINS} 💎",
+            appliedMultipliersSummary = "Пул участка: $nextPool/$targetPool 💎",
             reason = "Вклад $cleanAmount 💎 в Бригадный тотем участка",
             actorId = employee.id,
             actorName = employee.shortName,
@@ -2651,15 +2745,15 @@ object RpgProgressionEngine {
         }
 
         val statusMsg = if (working.isSiteTotemActive) {
-            "Бригадный тотем участка АКТИВИРОВАН ($nextPool/${RpgWorkspaceState.SITE_TOTEM_TARGET_COINS} 💎)! Весь участок получает +15% XP!"
+            "Бригадный тотем участка АКТИВИРОВАН ($nextPool/$targetPool 💎)! Весь участок получает +15% XP!"
         } else {
-            "Внесено $cleanAmount 💎 в Тотем участка ($nextPool/${RpgWorkspaceState.SITE_TOTEM_TARGET_COINS} 💎). Вам начислено +15 XP и +1 репутации!"
+            "Внесено $cleanAmount 💎 в Тотем участка ($nextPool/$targetPool 💎). Вам начислено +15 XP и +1 репутации!"
         }
         return Result.success(working to statusMsg)
     }
 
     /**
-     * «Ящик ЗИП инженера» (Кейс-рулетка за 100 💎):
+     * «Ящик ЗИП инженера» (Кейс-рулетка):
      * Гарантированный приз: редкий/эпический/легендарный 3D-аватар, рамка/титул/тема, +1 SP, бустеры или джекпот 180 💎.
      */
     fun openEngineerMysteryBox(
@@ -2667,7 +2761,7 @@ object RpgProgressionEngine {
         employee: CorporateEmployee,
         deterministicSeed: String = ""
     ): Result<Pair<RpgWorkspaceState, String>> {
-        val boxPrice = 100
+        val boxPrice = state.config.mysteryBoxPriceCoins.coerceAtLeast(0)
         var working = ensureProfile(state, employee.id, employee.email)
         val profile = working.profileForEmployee(employee)
         if (profile.avatarCoins < boxPrice) {
@@ -2682,10 +2776,10 @@ object RpgProgressionEngine {
         val roll = ((seedStr.hashCode() and 0x7FFFFFFF) % 100) + 1
 
         val unownedAvatars = workAvatarCatalog.filter {
-            it.priceCoins >= 120 && !isAvatarUnlocked(employee, profile, it.id)
+            working.config.priceForAvatar(it) > 0 && !isAvatarUnlocked(employee, profile, it.id, working.config)
         }
         val unownedItems = inventoryCatalog.filter {
-            it.priceCoins > 0 && it.id !in profile.inventory.ownedItemIds
+            working.config.priceForInventoryItem(it) > 0 && it.id !in profile.inventory.ownedItemIds
         }
 
         val nextCoinsBase = (profile.avatarCoins - boxPrice).coerceAtLeast(0)
@@ -2701,7 +2795,8 @@ object RpgProgressionEngine {
                     customAvatarUri = "",
                     unlockedAvatarIds = (updatedProfile.unlockedAvatarIds + wonAvatar.id).distinct()
                 )
-                prizeDescription = "Выпал 3D-аватар «${wonAvatar.titleRu}» (${wonAvatar.rarity.titleRu}, ценность ${wonAvatar.priceCoins} 💎)!"
+                val avValue = working.config.priceForAvatar(wonAvatar)
+                prizeDescription = "Выпал 3D-аватар «${wonAvatar.titleRu}» (${wonAvatar.rarity.titleRu}, ценность $avValue 💎)!"
             }
             roll <= 62 && unownedItems.isNotEmpty() -> {
                 val wonItem = unownedItems[(seedStr.reversed().hashCode() and 0x7FFFFFFF) % unownedItems.size]
@@ -2713,7 +2808,8 @@ object RpgProgressionEngine {
                     InventoryItemCategory.THEME -> updatedProfile.inventory.copy(ownedItemIds = nextOwned, equippedThemeId = wonItem.id)
                 }
                 updatedProfile = updatedProfile.copy(inventory = nextInv)
-                prizeDescription = "Выпал предмет «${wonItem.nameRu}» (${wonItem.category.titleRu}, ценность ${wonItem.priceCoins} 💎)!"
+                val itemValue = working.config.priceForInventoryItem(wonItem)
+                prizeDescription = "Выпал предмет «${wonItem.nameRu}» (${wonItem.category.titleRu}, ценность $itemValue 💎)!"
             }
             roll <= 78 -> {
                 updatedProfile = updatedProfile.copy(
@@ -2734,7 +2830,7 @@ object RpgProgressionEngine {
                 prizeDescription = "Выпал комплект смены: +3 заряда Энерго-бустера ×1.5 XP и +1 Жетон страховки серии!"
             }
             else -> {
-                val jackpot = 180
+                val jackpot = (boxPrice + 80).coerceAtLeast(180)
                 netCoinsDelta = jackpot - boxPrice
                 updatedProfile = updatedProfile.copy(
                     avatarCoins = (nextCoinsBase + jackpot).coerceAtLeast(0)

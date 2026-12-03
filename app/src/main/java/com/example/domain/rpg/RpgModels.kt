@@ -100,10 +100,30 @@ data class GamificationConfig(
     val levelCurveExponent: Double = 1.5,
     val maxLevel: Int = 20,
     val seasonalResetSpPenalty: Int = 1,
-    val prestigePermanentBonusPerLevel: Double = 0.05
+    val prestigePermanentBonusPerLevel: Double = 0.05,
+    val customAvatarPrices: Map<String, Int> = emptyMap(),
+    val customInventoryPrices: Map<String, Int> = emptyMap(),
+    val customConsumablePrices: Map<String, Int> = emptyMap(),
+    val customWorkPerkPrices: Map<String, Int> = emptyMap(),
+    val peerGiftPriceCoins: Int = 50,
+    val siteTotemStepCoins: Int = 100,
+    val siteTotemTargetCoins: Int = 2000,
+    val mysteryBoxPriceCoins: Int = 100
 ) {
     fun ruleFor(priority: TaskPriority): PriorityXpRule =
         priorityRules[priority] ?: defaultPriorityRules()[priority] ?: PriorityXpRule(priority, 10, 5)
+
+    fun priceForAvatar(preset: WorkAvatarPreset): Int =
+        (customAvatarPrices[preset.id] ?: preset.priceCoins).coerceAtLeast(0)
+
+    fun priceForInventoryItem(item: InventoryItem): Int =
+        (customInventoryPrices[item.id] ?: item.priceCoins).coerceAtLeast(0)
+
+    fun priceForConsumable(consumable: ShopConsumableType): Int =
+        (customConsumablePrices[consumable.code] ?: consumable.priceCoins).coerceAtLeast(0)
+
+    fun priceForWorkPerk(perk: WorkPerkType): Int =
+        (customWorkPerkPrices[perk.code] ?: perk.priceCoins).coerceAtLeast(0)
 
     fun xpRequiredForLevel(level: Int): Int {
         if (level <= 1) return 0
@@ -475,15 +495,6 @@ enum class WorkPerkType(
         priceCoins = 1000,
         rarity = AchievementRarity.LEGENDARY,
         accentHex = 0xFF7C3AED
-    ),
-    QUARTER_BONUS_NOMINATION(
-        code = "QUARTER_BONUS_NOMINATION",
-        titleRu = "Кандидат на премию / Доску почёта ЛПДС",
-        descriptionRu = "Официальная отметка отличившегося сотрудника в сводном рапорте руководству",
-        emoji = "🏆",
-        priceCoins = 1500,
-        rarity = AchievementRarity.LEGENDARY,
-        accentHex = 0xFFDC2626
     );
 
     val subtitleRu: String
@@ -684,8 +695,11 @@ data class RpgWorkspaceState(
         const val SITE_TOTEM_TARGET_COINS = 2000
     }
 
+    val effectiveTotemTargetCoins: Int
+        get() = config.siteTotemTargetCoins.coerceAtLeast(100)
+
     val isSiteTotemActive: Boolean
-        get() = siteTotemPoolCoins >= SITE_TOTEM_TARGET_COINS
+        get() = siteTotemPoolCoins >= effectiveTotemTargetCoins
 
     fun profileForEmployee(employee: com.example.data.model.CorporateEmployee): EmployeeRpgProfile {
         val canonicalId = com.example.data.model.SiteMemberDocument.canonicalMemberId(employee.id, employee.email)

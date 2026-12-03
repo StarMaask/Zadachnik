@@ -4247,6 +4247,50 @@ class EzhednevnikViewModel(
         }
     }
 
+    fun updateShopPriceByAdmin(categoryKey: String, itemId: String, newPriceCoins: Int) {
+        val actor = activeEmployee.value
+        val res = RpgProgressionEngine.updateSingleShopPriceByAdmin(
+            state = _rpgState.value,
+            actor = actor,
+            categoryKey = categoryKey,
+            itemId = itemId,
+            newPriceCoins = newPriceCoins
+        )
+        if (res.isSuccess) {
+            val (nextState, msg) = res.getOrThrow()
+            persistRpgState(nextState)
+            appendLocalAudit(
+                actor = actor,
+                actionType = "RPG_SHOP_PRICE_UPDATE",
+                targetType = categoryKey,
+                targetId = itemId,
+                details = msg
+            )
+            _bannerMessage.value = msg
+        } else {
+            _bannerMessage.value = res.exceptionOrNull()?.localizedMessage ?: "Ошибка изменения стоимости"
+        }
+    }
+
+    fun resetShopPricesByAdmin() {
+        val actor = activeEmployee.value
+        val res = RpgProgressionEngine.resetAllShopPricesByAdmin(_rpgState.value, actor)
+        if (res.isSuccess) {
+            val (nextState, msg) = res.getOrThrow()
+            persistRpgState(nextState)
+            appendLocalAudit(
+                actor = actor,
+                actionType = "RPG_SHOP_PRICE_RESET",
+                targetType = "SHOP",
+                targetId = "all_prices",
+                details = msg
+            )
+            _bannerMessage.value = msg
+        } else {
+            _bannerMessage.value = res.exceptionOrNull()?.localizedMessage ?: "Ошибка сброса цен"
+        }
+    }
+
     fun useRpgStreakRecovery() {
         val actor = activeEmployee.value
         val res = RpgProgressionEngine.useStreakRecovery(_rpgState.value, actor, _currentEpochDay.value)

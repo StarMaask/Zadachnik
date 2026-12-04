@@ -108,7 +108,8 @@ data class GamificationConfig(
     val peerGiftPriceCoins: Int = 50,
     val siteTotemStepCoins: Int = 100,
     val siteTotemTargetCoins: Int = 2000,
-    val mysteryBoxPriceCoins: Int = 100
+    val mysteryBoxPriceCoins: Int = 100,
+    val customQuests: List<Quest> = emptyList()
 ) {
     fun ruleFor(priority: TaskPriority): PriorityXpRule =
         priorityRules[priority] ?: defaultPriorityRules()[priority] ?: PriorityXpRule(priority, 10, 5)
@@ -323,12 +324,12 @@ enum class QuestCadence(val code: String, val titleRu: String) {
     }
 }
 
-enum class QuestMetricType(val code: String) {
-    COMPLETE_TASKS("COMPLETE_TASKS"),
-    PHOTO_VERIFIED_TASKS("PHOTO_VERIFIED_TASKS"),
-    FIRST_TRY_APPROVALS("FIRST_TRY_APPROVALS"),
-    HIGH_OR_ABOVE_TASKS("HIGH_OR_ABOVE_TASKS"),
-    SUPERVISOR_REVIEWS("SUPERVISOR_REVIEWS");
+enum class QuestMetricType(val code: String, val titleRu: String) {
+    COMPLETE_TASKS("COMPLETE_TASKS", "Выполнение любых задач"),
+    PHOTO_VERIFIED_TASKS("PHOTO_VERIFIED_TASKS", "Задачи с фотофиксацией"),
+    FIRST_TRY_APPROVALS("FIRST_TRY_APPROVALS", "Приёмка с первого раза без возвратов"),
+    HIGH_OR_ABOVE_TASKS("HIGH_OR_ABOVE_TASKS", "Задачи высокого/критического/аварийного приоритета"),
+    SUPERVISOR_REVIEWS("SUPERVISOR_REVIEWS", "Приёмка и проверка отчётов (ИТР/Руководитель)");
 
     companion object {
         fun fromCode(code: String): QuestMetricType =
@@ -344,9 +345,11 @@ data class Quest(
     val metricType: QuestMetricType,
     val targetCount: Int,
     val xpReward: Int,
+    val coinsReward: Int = 0,
     val reputationReward: Int = 1,
     val rewardItemId: String = "",
-    val minRoleWeight: Int = CorporateRole.WORKER.hierarchyWeight
+    val minRoleWeight: Int = CorporateRole.WORKER.hierarchyWeight,
+    val isCustomAdminQuest: Boolean = false
 )
 
 data class UserQuestProgress(
@@ -778,4 +781,97 @@ data class RpgWorkspaceState(
         )
     }
 }
+
+/**
+ * Данные для генерации и экспорта персональной карты-удостоверения (RPG-паспорта сотрудника) в PNG.
+ */
+data class PersonalRpgIdCardData(
+    val employeeId: String,
+    val fullName: String,
+    val shortName: String,
+    val position: String,
+    val roleTitleRu: String,
+    val organizationName: String,
+    val siteName: String,
+    val subdivisionName: String,
+    val serviceTitleRu: String,
+    val level: Int,
+    val totalXp: Int,
+    val seasonXp: Int,
+    val prestigeLevel: Int,
+    val prestigeTitleRu: String,
+    val statusRankTitleRu: String,
+    val statusPerkRu: String,
+    val equippedTitleRu: String,
+    val equippedBadgeRu: String,
+    val equippedFrameRu: String,
+    val avatarPreset: WorkAvatarPreset,
+    val reputationScore: Int,
+    val streakDays: Int,
+    val coinsBalance: Int,
+    val unlockedAchievementsCount: Int,
+    val totalAchievementsCount: Int,
+    val topSkills: List<Pair<String, Int>>,
+    val certificateCode: String,
+    val issuedDateLabel: String
+)
+
+/**
+ * Аналитика по подразделению/службе для дашборда «Узкие места участка».
+ */
+data class BottleneckSubdivisionStat(
+    val subdivisionName: String,
+    val totalTasks: Int,
+    val carryoverTasksCount: Int,
+    val totalCarryoverShifts: Int,
+    val rejectedOrReturnedCount: Int,
+    val onReviewCount: Int,
+    val overdueCount: Int
+) {
+    val carryoverRatePercent: Int
+        get() = if (totalTasks <= 0) 0 else ((carryoverTasksCount * 100.0) / totalTasks).roundToInt()
+}
+
+/**
+ * Аналитика по категориям/тегам работ (где чаще всего происходят переносы и возвраты фотоотчётов).
+ */
+data class BottleneckCategoryStat(
+    val categoryName: String,
+    val totalTasks: Int,
+    val carryoverCount: Int,
+    val rejectionCount: Int,
+    val sampleReason: String = ""
+)
+
+/**
+ * Элемент очереди ожидания приёмки ИТР.
+ */
+data class BottleneckReviewQueueItem(
+    val taskId: String,
+    val taskTitle: String,
+    val subdivisionName: String,
+    val assigneeName: String,
+    val reviewerName: String,
+    val waitingDays: Long,
+    val priority: TaskPriority,
+    val photoCount: Int
+)
+
+/**
+ * Сводный аналитический отчёт «Узкие места участка» для Руководителя и Администратора.
+ */
+data class SiteBottlenecksReport(
+    val totalAnalyzedTasks: Int,
+    val totalCarryoverTasks: Int,
+    val totalCarryoverShifts: Int,
+    val totalRejectedTasks: Int,
+    val totalOnReviewTasks: Int,
+    val staleOnReviewTasksCount: Int,
+    val subdivisionStats: List<BottleneckSubdivisionStat>,
+    val carryoverHotspotCategories: List<BottleneckCategoryStat>,
+    val rejectionHotspotCategories: List<BottleneckCategoryStat>,
+    val reviewQueueBottlenecks: List<BottleneckReviewQueueItem>,
+    val recommendations: List<String>
+)
+
 

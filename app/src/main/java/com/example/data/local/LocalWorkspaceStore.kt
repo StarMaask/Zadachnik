@@ -25,6 +25,7 @@ object LocalWorkspaceStore {
     private const val KEY_NOTIFIED_TASK_EVENTS = "notified_task_events_v1"
     private const val KEY_TASK_NOTIF_BASELINE_READY = "task_notif_baseline_ready_v1"
     private const val KEY_PENDING_SYNC_TASK_IDS = "pending_cloud_sync_task_ids_v1"
+    private const val KEY_DEFECT_JOURNAL = "defect_journal_v1_json"
 
     val DEFAULT_SUBDIVISIONS: List<String> = emptyList()
 
@@ -497,6 +498,24 @@ object LocalWorkspaceStore {
                 put("siteTotemStepCoins", state.config.siteTotemStepCoins)
                 put("siteTotemTargetCoins", state.config.siteTotemTargetCoins)
                 put("mysteryBoxPriceCoins", state.config.mysteryBoxPriceCoins)
+                put("customQuests", JSONArray().apply {
+                    state.config.customQuests.forEach { q ->
+                        put(JSONObject().apply {
+                            put("id", q.id)
+                            put("titleRu", q.titleRu)
+                            put("descriptionRu", q.descriptionRu)
+                            put("cadence", q.cadence.code)
+                            put("metricType", q.metricType.code)
+                            put("targetCount", q.targetCount)
+                            put("xpReward", q.xpReward)
+                            put("coinsReward", q.coinsReward)
+                            put("reputationReward", q.reputationReward)
+                            put("rewardItemId", q.rewardItemId)
+                            put("minRoleWeight", q.minRoleWeight)
+                            put("isCustomAdminQuest", q.isCustomAdminQuest)
+                        })
+                    }
+                })
             }
             put("config", cfgObj)
             put("season", JSONObject().apply {
@@ -700,7 +719,33 @@ object LocalWorkspaceStore {
                 peerGiftPriceCoins = cfgObj?.optInt("peerGiftPriceCoins", 50) ?: 50,
                 siteTotemStepCoins = cfgObj?.optInt("siteTotemStepCoins", 100) ?: 100,
                 siteTotemTargetCoins = cfgObj?.optInt("siteTotemTargetCoins", 2000) ?: 2000,
-                mysteryBoxPriceCoins = cfgObj?.optInt("mysteryBoxPriceCoins", 100) ?: 100
+                mysteryBoxPriceCoins = cfgObj?.optInt("mysteryBoxPriceCoins", 100) ?: 100,
+                customQuests = buildList {
+                    val qArr = cfgObj?.optJSONArray("customQuests")
+                    if (qArr != null) {
+                        for (i in 0 until qArr.length()) {
+                            val qo = qArr.optJSONObject(i) ?: continue
+                            val qId = qo.optString("id").ifBlank { continue }
+                            val qTitle = qo.optString("titleRu").ifBlank { continue }
+                            add(
+                                com.example.domain.rpg.Quest(
+                                    id = qId,
+                                    titleRu = qTitle,
+                                    descriptionRu = qo.optString("descriptionRu", ""),
+                                    cadence = com.example.domain.rpg.QuestCadence.fromCode(qo.optString("cadence", "DAILY")),
+                                    metricType = com.example.domain.rpg.QuestMetricType.fromCode(qo.optString("metricType", "COMPLETE_TASKS")),
+                                    targetCount = qo.optInt("targetCount", 1).coerceAtLeast(1),
+                                    xpReward = qo.optInt("xpReward", 20).coerceAtLeast(0),
+                                    coinsReward = qo.optInt("coinsReward", 0).coerceAtLeast(0),
+                                    reputationReward = qo.optInt("reputationReward", 1).coerceAtLeast(0),
+                                    rewardItemId = qo.optString("rewardItemId", ""),
+                                    minRoleWeight = qo.optInt("minRoleWeight", 1),
+                                    isCustomAdminQuest = qo.optBoolean("isCustomAdminQuest", true)
+                                )
+                            )
+                        }
+                    }
+                }
             )
             val sObj = root.optJSONObject("season")
             val season = if (sObj != null) {
@@ -1033,6 +1078,9 @@ object LocalWorkspaceStore {
             .sortedByDescending { it.createdAtMillis }
             .take(400)
 
+        val mergedCustomQuests = (local.config.customQuests + remote.config.customQuests)
+            .distinctBy { it.id }
+
         val mergedConfig = remote.config.copy(
             customAvatarPrices = remote.config.customAvatarPrices + local.config.customAvatarPrices,
             customInventoryPrices = remote.config.customInventoryPrices + local.config.customInventoryPrices,
@@ -1041,7 +1089,8 @@ object LocalWorkspaceStore {
             peerGiftPriceCoins = if (local.config.peerGiftPriceCoins != 50) local.config.peerGiftPriceCoins else remote.config.peerGiftPriceCoins,
             siteTotemStepCoins = if (local.config.siteTotemStepCoins != 100) local.config.siteTotemStepCoins else remote.config.siteTotemStepCoins,
             siteTotemTargetCoins = if (local.config.siteTotemTargetCoins != 2000) local.config.siteTotemTargetCoins else remote.config.siteTotemTargetCoins,
-            mysteryBoxPriceCoins = if (local.config.mysteryBoxPriceCoins != 100) local.config.mysteryBoxPriceCoins else remote.config.mysteryBoxPriceCoins
+            mysteryBoxPriceCoins = if (local.config.mysteryBoxPriceCoins != 100) local.config.mysteryBoxPriceCoins else remote.config.mysteryBoxPriceCoins,
+            customQuests = mergedCustomQuests
         )
 
         return remote.copy(
@@ -1049,6 +1098,133 @@ object LocalWorkspaceStore {
             profiles = mergedProfiles,
             transactions = mergedTransactions,
             siteTotemPoolCoins = maxOf(local.siteTotemPoolCoins, remote.siteTotemPoolCoins)
+        )
+    }
+
+    fun serializeDefectJournalToJson(entries: List<com.example.data.model.EquipmentDefectEntry>): String {
+        val arr = JSONArray()
+        entries.forEach { entry ->
+            arr.put(JSONObject().apply {
+                put("id", entry.id)
+                put("equipmentNode", entry.equipmentNode)
+                put("serviceTag", entry.serviceTag)
+                put("title", entry.title)
+                put("description", entry.description)
+                put("requiredZip", entry.requiredZip)
+                put("priority", entry.priority)
+                put("status", entry.status.code)
+                put("photoUri", entry.photoUri)
+                put("reportedById", entry.reportedById)
+                put("reportedByName", entry.reportedByName)
+                put("reportedEpochDay", entry.reportedEpochDay)
+                put("createdAtMillis", entry.createdAtMillis)
+                put("linkedPlanTaskId", entry.linkedPlanTaskId)
+                put("sourceTaskId", entry.sourceTaskId)
+                put("sourceTaskTitle", entry.sourceTaskTitle)
+            })
+        }
+        return arr.toString()
+    }
+
+    fun deserializeDefectJournalFromJson(raw: String?): List<com.example.data.model.EquipmentDefectEntry> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val id = obj.optString("id").ifBlank { continue }
+                    add(
+                        com.example.data.model.EquipmentDefectEntry(
+                            id = id,
+                            equipmentNode = obj.optString("equipmentNode", "Узел оборудования"),
+                            serviceTag = obj.optString("serviceTag", "УЭСАиТМ"),
+                            title = obj.optString("title", "Замечание по оборудованию"),
+                            description = obj.optString("description", ""),
+                            requiredZip = obj.optString("requiredZip", ""),
+                            priority = obj.optString("priority", com.example.data.model.TaskPriority.MEDIUM.code),
+                            status = com.example.data.model.EquipmentDefectStatus.fromCode(obj.optString("status", "OPEN")),
+                            photoUri = obj.optString("photoUri", ""),
+                            reportedById = obj.optString("reportedById", ""),
+                            reportedByName = obj.optString("reportedByName", ""),
+                            reportedEpochDay = obj.optLong("reportedEpochDay", CorporateSeedData.BASE_EPOCH_DAY),
+                            createdAtMillis = obj.optLong("createdAtMillis", System.currentTimeMillis()),
+                            linkedPlanTaskId = obj.optString("linkedPlanTaskId", ""),
+                            sourceTaskId = obj.optString("sourceTaskId", ""),
+                            sourceTaskTitle = obj.optString("sourceTaskTitle", "")
+                        )
+                    )
+                }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun saveDefectJournal(context: Context, entries: List<com.example.data.model.EquipmentDefectEntry>) {
+        val json = serializeDefectJournalToJson(entries)
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_DEFECT_JOURNAL, json)
+            .apply()
+    }
+
+    fun loadDefectJournal(context: Context): List<com.example.data.model.EquipmentDefectEntry> {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val raw = prefs.getString(KEY_DEFECT_JOURNAL, null)
+        if (raw == null) {
+            val seeded = buildDefaultSeedDefects()
+            saveDefectJournal(context, seeded)
+            return seeded
+        }
+        return deserializeDefectJournalFromJson(raw)
+    }
+
+    fun buildDefaultSeedDefects(baseEpochDay: Long = CorporateSeedData.BASE_EPOCH_DAY): List<com.example.data.model.EquipmentDefectEntry> {
+        val now = System.currentTimeMillis()
+        return listOf(
+            com.example.data.model.EquipmentDefectEntry(
+                id = "def_seed_shu3_terminal",
+                equipmentNode = "ШУ-3 • Клеммник X4 (цепь 24В)",
+                serviceTag = "УЭСАиТМ",
+                title = "Ослабление винтового зажима и потемнение кембрика на клемме X4:12",
+                description = "При плановом осмотре шкафа управления ШУ-3 выявлен локальный нагрев клеммы питания датчика давления. Требуется переобжим НШВИ и замена клеммной секции.",
+                requiredZip = "Клемма проходная WAGO/Phoenix 2.5 мм² — 2 шт., наконечник НШВИ 1.5 — 4 шт., термоусадка с маркировкой X4:12",
+                priority = com.example.data.model.TaskPriority.HIGH.code,
+                status = com.example.data.model.EquipmentDefectStatus.OPEN,
+                reportedById = "emp_worker_1",
+                reportedByName = "Морозов А.В.",
+                reportedEpochDay = baseEpochDay,
+                createdAtMillis = now - 3_600_000L
+            ),
+            com.example.data.model.EquipmentDefectEntry(
+                id = "def_seed_metran150_gasket",
+                equipmentNode = "Датчик Метран-150 • Линия приёма МНА-2",
+                serviceTag = "УЭСАиТМ",
+                title = "Нарушение герметичности кабельного ввода М20х1.5 на корпусе датчика",
+                description = "Уплотнительное кольцо кабельного ввода потеряло эластичность, есть риск попадания влаги в клеммную коробку датчика давления.",
+                requiredZip = "Кабельный ввод взрывозащищённый М20х1.5 Ex d — 1 шт., фторопластовая прокладка — 2 шт.",
+                priority = com.example.data.model.TaskPriority.MEDIUM.code,
+                status = com.example.data.model.EquipmentDefectStatus.OPEN,
+                reportedById = "emp_itr_1",
+                reportedByName = "Соколов И.Н.",
+                reportedEpochDay = baseEpochDay,
+                createdAtMillis = now - 7_200_000L
+            ),
+            com.example.data.model.EquipmentDefectEntry(
+                id = "def_seed_mna2_vibration",
+                equipmentNode = "МНА-2 • Передний подшипниковый узел",
+                serviceTag = "ОГМ",
+                title = "Подтекание масла по сальниковому уплотнению крышки подшипника",
+                description = "Наблюдается капельное запотевание корпуса подшипникового узла после 6 часов работы под нагрузкой.",
+                requiredZip = "Манжета армированная ГОСТ 8752 — 1 шт., паронит ПОН-Б 1.5 мм, герметик маслостойкий",
+                priority = com.example.data.model.TaskPriority.HIGH.code,
+                status = com.example.data.model.EquipmentDefectStatus.OPEN,
+                reportedById = "emp_worker_2",
+                reportedByName = "Кузнецов Д.С.",
+                reportedEpochDay = baseEpochDay,
+                createdAtMillis = now - 10_800_000L
+            )
         )
     }
 }

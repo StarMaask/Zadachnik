@@ -130,6 +130,7 @@ fun FullScreenPhotoDialog(
     var statusMessage by remember { mutableStateOf<String?>(null) }
     var exportedPdfFile by remember { mutableStateOf<File?>(null) }
     var pendingSafPhoto by remember { mutableStateOf<PhotoReportItem?>(null) }
+    var showBeforeAfterComparison by remember { mutableStateOf(false) }
 
     val safCreatePhotoLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("image/jpeg")
@@ -754,6 +755,26 @@ fun FullScreenPhotoDialog(
                         }
                     }
 
+                    if (effectivePhotos.size >= 2) {
+                        OutlinedButton(
+                            onClick = { showBeforeAfterComparison = true },
+                            border = BorderStroke(1.dp, Color(0xFF38BDF8)),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 46.dp)
+                                .testTag("fullscreen_compare_before_after_button")
+                        ) {
+                            Text(
+                                text = "🔀 Режим сравнения «До / После» (${effectivePhotos.size} фото)",
+                                color = Color(0xFF7DD3FC),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        }
+                    }
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -838,5 +859,13 @@ fun FullScreenPhotoDialog(
                 }
             }
         }
+    }
+
+    if (showBeforeAfterComparison && effectivePhotos.size >= 2) {
+        BeforeAfterPhotoComparisonDialog(
+            photos = effectivePhotos,
+            taskTitle = taskTitle,
+            onDismiss = { showBeforeAfterComparison = false }
+        )
     }
 }

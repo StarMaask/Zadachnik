@@ -15,10 +15,13 @@ import com.example.data.local.LocalWorkspaceStore
 import com.example.data.model.AuditLogDocument
 import com.example.data.model.CorporateEmployee
 import com.example.data.model.CorporateRole
+import com.example.data.model.EquipmentDefectEntry
+import com.example.data.model.EquipmentDefectStatus
 import com.example.data.model.ExportFormat
 import com.example.data.model.GeneratedReportDocument
 import com.example.data.model.MemberApprovalStatus
 import com.example.data.model.PhotoReportItem
+import com.example.data.model.PhotoReportStage
 import com.example.data.model.RecurrenceRule
 import com.example.data.model.ReportTemplateDocument
 import com.example.data.model.SheetLayout
@@ -29,6 +32,7 @@ import com.example.data.model.SubtaskItem
 import com.example.data.model.TaskCommentItem
 import com.example.data.model.TaskDocument
 import com.example.data.model.TaskDraft
+import com.example.data.model.TaskPriority
 import com.example.data.model.TaskStatus
 import com.example.data.model.UserProfile
 import com.example.data.model.WorkGroup
@@ -208,6 +212,17 @@ class EzhednevnikViewModel(
         appContext?.let { LocalWorkspaceStore.loadRpgState(it) } ?: RpgWorkspaceState()
     )
     val rpgState: StateFlow<RpgWorkspaceState> = _rpgState.asStateFlow()
+
+    private val _defectJournal = MutableStateFlow(
+        appContext?.let { LocalWorkspaceStore.loadDefectJournal(it) }
+            ?: LocalWorkspaceStore.buildDefaultSeedDefects()
+    )
+    val defectJournal: StateFlow<List<EquipmentDefectEntry>> = _defectJournal.asStateFlow()
+
+    private fun persistDefectJournal(entries: List<EquipmentDefectEntry>) {
+        _defectJournal.value = entries
+        appContext?.let { LocalWorkspaceStore.saveDefectJournal(it, entries) }
+    }
 
     private fun persistRpgState(nextState: RpgWorkspaceState, syncToCloud: Boolean = true) {
         _rpgState.value = nextState
@@ -4289,6 +4304,152 @@ class EzhednevnikViewModel(
         } else {
             _bannerMessage.value = res.exceptionOrNull()?.localizedMessage ?: "Ошибка сброса цен"
         }
+    }
+
+    fun createOrUpdateCustomQuestByAdmin(
+        titleRu: String,
+        descriptionRu: String,
+        cadence: com.example.domain.rpg.QuestCadence,
+        metricType: com.example.domain.rpg.QuestMetricType,
+        targetCount: Int,
+        xpReward: Int,
+        coinsReward: Int,
+        reputationReward: Int,
+        minRoleWeight: Int
+    ) {
+        val actor = activeEmployee.value
+        val (nextState, msg) = RpgProgressionEngine.createOrUpdateCustomQuestByAdmin(
+            state = _rpgState.value,
+            actor = actor,
+            titleRu = titleRu,
+            descriptionRu = descriptionRu,
+            cadence = cadence,
+            metricType = metricType,
+            targetCount = targetCount,
+            xpReward = xpReward,
+            coinsReward = coinsReward,
+            reputationReward = reputationReward,
+            minRoleWeight = minRoleWeight
+        )
+        persistRpgState(nextState)
+        appendLocalAudit(
+            actor = actor,
+            actionType = "RPG_CUSTOM_QUEST_CREATE",
+            targetType = "QUEST",
+            targetId = titleRu.take(32),
+            details = msg
+        )
+        _bannerMessage.value = msg
+    }
+
+    fun deleteCustomQuestByAdmin(questId: String) {
+        val actor = activeEmployee.value
+        val (nextState, msg) = RpgProgressionEngine.deleteCustomQuestByAdmin(
+            state = _rpgState.value,
+            actor = actor,
+            questId = questId
+        )
+        persistRpgState(nextState)
+        _bannerMessage.value = msg
+    }
+
+    fun updateTaskPhotoStageTag(task: TaskDocument, photoId: String, stage: PhotoReportStage) {
+        val currentTask = findTaskById(task.id) ?: task
+        val decoded = currentTask.decodedPhotos()
+        val updatedPhotos = decoded.map { ph ->
+            if (ph.id == photoId) ph.withStageTag(stage) else ph
+        }.map { it.encode() }
+        val updatedTask = currentTask.copy(photoItems = updatedPhotos).withUpdatedRevision()
+        markTaskPendingCloudSync(updatedTask.id)
+        upsertLocalTask(updatedTask)
+        _bannerMessage.value = "Фото помечено как «${stage.titleRu}»"
+        viewModelScope.launch {
+            if (isCloudAuthenticated) {
+                val res = repository.upsertTaskInFirestore(updatedTask)
+                if (res.isSuccess) clearTaskPendingCloudSync(updatedTask.id)
+            }
+        }
+    }
+
+    fun addEquipmentDefect(
+        equipmentNode: String,
+        serviceTag: String,
+        title: String,
+        description: String,
+        requiredZip: String,
+        priority: TaskPriority,
+        sourceTask: TaskDocument? = null,
+        convertToTomorrowTaskImmediately: Boolean = false
+    ) {
+        val actor = activeEmployee.value
+        val newEntry = EquipmentDefectEntry(
+            id = "def_${System.currentTimeMillis()}_${(100..999).random()}",
+            equipmentNode = equipmentNode.trim().ifBlank { "Узел оборудования" },
+            serviceTag = serviceTag.trim().ifBlank { "УЭСАиТМ" },
+            title = title.trim().ifBlank { "Замечание по оборудованию" },
+            description = description.trim(),
+            requiredZip = requiredZip.trim(),
+            priority = priority.code,
+            status = EquipmentDefectStatus.OPEN,
+            reportedById = actor.id,
+            reportedByName = actor.shortName,
+            reportedEpochDay = _currentEpochDay.value,
+            sourceTaskId = sourceTask?.id.orEmpty(),
+            sourceTaskTitle = sourceTask?.title.orEmpty()
+        )
+        val updatedList = listOf(newEntry) + _defectJournal.value
+        persistDefectJournal(updatedList)
+        appendLocalAudit(
+            actor = actor,
+            actionType = "DEFECT_REPORTED",
+            targetType = "EQUIPMENT",
+            targetId = newEntry.id,
+            details = "Зафиксирован дефект [${newEntry.equipmentNode}]: ${newEntry.title}"
+        )
+        if (convertToTomorrowTaskImmediately) {
+            convertDefectToTomorrowTask(newEntry, actor)
+        } else {
+            _bannerMessage.value = "Дефект по узлу «${newEntry.equipmentNode}» добавлен в Журнал дефектов и ЗИП"
+        }
+    }
+
+    fun convertDefectToTomorrowTask(
+        defect: EquipmentDefectEntry,
+        targetAssignee: CorporateEmployee = activeEmployee.value
+    ) {
+        val tomorrowEpochDay = _currentEpochDay.value + 1L
+        val draft = defect.toScheduledTaskDraft(
+            targetEpochDay = tomorrowEpochDay,
+            assignee = targetAssignee,
+            siteName = targetAssignee.siteName.ifBlank { _siteName.value }
+        )
+        createNewTask(draft)
+        val updatedList = _defectJournal.value.map { entry ->
+            if (entry.id == defect.id) {
+                entry.copy(
+                    status = EquipmentDefectStatus.IN_PLAN,
+                    linkedPlanTaskId = "plan_${tomorrowEpochDay}_${defect.id.takeLast(6)}"
+                )
+            } else {
+                entry
+            }
+        }
+        persistDefectJournal(updatedList)
+        _bannerMessage.value = "Дефект «${defect.equipmentNode}» переведён в план на завтра (${targetAssignee.shortName})"
+    }
+
+    fun markEquipmentDefectResolved(defectId: String) {
+        val updatedList = _defectJournal.value.map { entry ->
+            if (entry.id == defectId) entry.copy(status = EquipmentDefectStatus.RESOLVED) else entry
+        }
+        persistDefectJournal(updatedList)
+        _bannerMessage.value = "Дефект отмечен как устранённый"
+    }
+
+    fun deleteEquipmentDefect(defectId: String) {
+        val updatedList = _defectJournal.value.filterNot { it.id == defectId }
+        persistDefectJournal(updatedList)
+        _bannerMessage.value = "Запись дефекта удалена из журнала"
     }
 
     fun useRpgStreakRecovery() {

@@ -1,0 +1,1310 @@
+package com.example.ui.components
+
+import android.graphics.Bitmap
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Compare
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Event
+import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.example.data.model.CorporateEmployee
+import com.example.data.model.EquipmentDefectEntry
+import com.example.data.model.EquipmentDefectStatus
+import com.example.data.model.PhotoReportItem
+import com.example.data.model.PhotoReportStage
+import com.example.data.model.TaskDocument
+import com.example.data.model.TaskPriority
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
+
+/**
+ * Интерактивный диалог сравнения фотографий «До / После» (шторка-слайдер 0..100% + режим 50/50 рядом)
+ * для визуальной приёмки качества выполненных работ Рабочими, ИТР, Руководителем и Администратором.
+ */
+@Composable
+fun BeforeAfterPhotoComparisonDialog(
+    photos: List<PhotoReportItem>,
+    taskTitle: String,
+    initialBeforePhotoId: String? = null,
+    initialAfterPhotoId: String? = null,
+    canEditTags: Boolean = false,
+    onUpdatePhotoStage: (photoId: String, stage: PhotoReportStage) -> Unit = { _, _ -> },
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val defaultPair = remember(photos) { PhotoReportItem.resolveDefaultComparisonPair(photos) }
+
+    var beforePhotoId by remember(photos, initialBeforePhotoId) {
+        mutableStateOf(
+            initialBeforePhotoId
+                ?: defaultPair?.first?.id
+                ?: photos.firstOrNull()?.id.orEmpty()
+        )
+    }
+    var afterPhotoId by remember(photos, initialAfterPhotoId) {
+        mutableStateOf(
+            initialAfterPhotoId
+                ?: defaultPair?.second?.id
+                ?: photos.lastOrNull()?.id.orEmpty()
+        )
+    }
+
+    val beforePhoto = remember(photos, beforePhotoId) {
+        photos.firstOrNull { it.id == beforePhotoId } ?: photos.firstOrNull()
+    }
+    val afterPhoto = remember(photos, afterPhotoId) {
+        photos.firstOrNull { it.id == afterPhotoId } ?: photos.lastOrNull()
+    }
+
+    var sliderPosition by remember { mutableFloatStateOf(0.5f) }
+    var isSideBySideMode by remember { mutableStateOf(false) }
+
+    var beforeBitmap by remember(beforePhoto?.id, beforePhoto?.uriString) { mutableStateOf<Bitmap?>(null) }
+    var afterBitmap by remember(afterPhoto?.id, afterPhoto?.uriString) { mutableStateOf<Bitmap?>(null) }
+
+    LaunchedEffect(beforePhoto?.id, beforePhoto?.uriString, taskTitle) {
+        val p = beforePhoto ?: return@LaunchedEffect
+        beforeBitmap = withContext(Dispatchers.IO) {
+            PhotoCaptureUtils.loadOriginalBitmapFromUriOrPath(
+                uriOrPath = p.uriString,
+                fallbackComment = p.comment,
+                fallbackAuthor = p.authorName,
+                fallbackTime = p.capturedAtText,
+                fallbackGps = p.gpsCoords,
+                fallbackTaskTitle = "$taskTitle (ДО)",
+                context = context,
+                photoId = p.id
+            ).bitmap
+        }
+    }
+
+    LaunchedEffect(afterPhoto?.id, afterPhoto?.uriString, taskTitle) {
+        val p = afterPhoto ?: return@LaunchedEffect
+        afterBitmap = withContext(Dispatchers.IO) {
+            PhotoCaptureUtils.loadOriginalBitmapFromUriOrPath(
+                uriOrPath = p.uriString,
+                fallbackComment = p.comment,
+                fallbackAuthor = p.authorName,
+                fallbackTime = p.capturedAtText,
+                fallbackGps = p.gpsCoords,
+                fallbackTaskTitle = "$taskTitle (ПОСЛЕ)",
+                context = context,
+                photoId = p.id
+            ).bitmap
+        }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(12.dp)
+                .testTag("before_after_comparison_dialog"),
+            shape = RoundedCornerShape(22.dp),
+            color = Color(0xFF0F172A),
+            contentColor = Color.White
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                // Header
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Compare,
+                            contentDescription = null,
+                            tint = Color(0xFF38BDF8)
+                        )
+                        Column {
+                            Text(
+                                text = "Сравнение «До / После»",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color.White
+                            )
+                            if (taskTitle.isNotBlank()) {
+                                Text(
+                                    text = taskTitle,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color(0xFF94A3B8),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                val tmp = beforePhotoId
+                                beforePhotoId = afterPhotoId
+                                afterPhotoId = tmp
+                            },
+                            border = BorderStroke(1.dp, Color(0xFF475569)),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .heightIn(min = 40.dp)
+                                .testTag("swap_before_after_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.SwapHoriz,
+                                contentDescription = "Поменять местами До и После",
+                                tint = Color(0xFF38BDF8),
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "Поменять",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFFE2E8F0)
+                            )
+                        }
+
+                        IconButton(
+                            onClick = onDismiss,
+                            modifier = Modifier
+                                .size(42.dp)
+                                .background(Color(0xFF1E293B), CircleShape)
+                                .testTag("close_before_after_dialog_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Закрыть сравнение",
+                                tint = Color.White
+                            )
+                        }
+                    }
+                }
+
+                // Mode switch chips
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    FilterChip(
+                        selected = !isSideBySideMode,
+                        onClick = { isSideBySideMode = false },
+                        label = { Text("Интерактивная шторка (${(sliderPosition * 100).roundToInt()}%)") },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = Color(0xFF0284C7),
+                            selectedLabelColor = Color.White,
+                            containerColor = Color(0xFF1E293B),
+                            labelColor = Color(0xFFCBD5E1)
+                        ),
+                        modifier = Modifier.testTag("comparison_mode_curtain_chip")
+                    )
+                    FilterChip(
+                        selected = isSideBySideMode,
+                        onClick = { isSideBySideMode = true },
+                        label = { Text("Рядом 50 / 50") },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = Color(0xFF0284C7),
+                            selectedLabelColor = Color.White,
+                            containerColor = Color(0xFF1E293B),
+                            labelColor = Color(0xFFCBD5E1)
+                        ),
+                        modifier = Modifier.testTag("comparison_mode_side_by_side_chip")
+                    )
+                }
+
+                // Main comparison viewport
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Color(0xFF020617))
+                        .border(1.dp, Color(0xFF334155), RoundedCornerShape(16.dp))
+                ) {
+                    val bmpBefore = beforeBitmap
+                    val bmpAfter = afterBitmap
+
+                    if (bmpBefore != null && bmpAfter != null) {
+                        if (!isSideBySideMode) {
+                            var canvasWidthPx by remember { mutableFloatStateOf(1f) }
+                            val beforeImg = remember(bmpBefore) { bmpBefore.asImageBitmap() }
+                            val afterImg = remember(bmpAfter) { bmpAfter.asImageBitmap() }
+
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .onSizeChanged { sz ->
+                                        canvasWidthPx = sz.width.toFloat().coerceAtLeast(1f)
+                                    }
+                                    .pointerInput(Unit) {
+                                        detectHorizontalDragGestures { change, dragAmount ->
+                                            change.consume()
+                                            val deltaFraction = dragAmount / canvasWidthPx
+                                            sliderPosition = (sliderPosition + deltaFraction).coerceIn(0.05f, 0.95f)
+                                        }
+                                    }
+                                    .testTag("before_after_curtain_canvas")
+                            ) {
+                                Canvas(modifier = Modifier.fillMaxSize()) {
+                                    val w = size.width.roundToInt().coerceAtLeast(1)
+                                    val h = size.height.roundToInt().coerceAtLeast(1)
+                                    val dstSize = IntSize(w, h)
+
+                                    // Draw full AFTER photo as background
+                                    drawImage(
+                                        image = afterImg,
+                                        srcOffset = IntOffset.Zero,
+                                        srcSize = IntSize(afterImg.width, afterImg.height),
+                                        dstOffset = IntOffset.Zero,
+                                        dstSize = dstSize
+                                    )
+
+                                    // Draw clipped BEFORE photo on the left side up to sliderPosition
+                                    val splitX = size.width * sliderPosition
+                                    clipRect(left = 0f, top = 0f, right = splitX, bottom = size.height) {
+                                        drawImage(
+                                            image = beforeImg,
+                                            srcOffset = IntOffset.Zero,
+                                            srcSize = IntSize(beforeImg.width, beforeImg.height),
+                                            dstOffset = IntOffset.Zero,
+                                            dstSize = dstSize
+                                        )
+                                    }
+
+                                    // Vertical divider line & handle
+                                    drawLine(
+                                        color = Color(0xFF38BDF8),
+                                        start = Offset(splitX, 0f),
+                                        end = Offset(splitX, size.height),
+                                        strokeWidth = 3.dp.toPx()
+                                    )
+                                    drawCircle(
+                                        color = Color(0xFF0284C7),
+                                        radius = 18.dp.toPx(),
+                                        center = Offset(splitX, size.height / 2f)
+                                    )
+                                    drawCircle(
+                                        color = Color.White,
+                                        radius = 7.dp.toPx(),
+                                        center = Offset(splitX, size.height / 2f)
+                                    )
+                                }
+
+                                // Top left "ДО" badge
+                                Surface(
+                                    color = Color(0xFFD97706).copy(alpha = 0.92f),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier
+                                        .align(Alignment.TopStart)
+                                        .padding(10.dp)
+                                ) {
+                                    Text(
+                                        text = "ДО РАБОТ",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = Color.White,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    )
+                                }
+
+                                // Top right "ПОСЛЕ" badge
+                                Surface(
+                                    color = Color(0xFF16A34A).copy(alpha = 0.92f),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(10.dp)
+                                ) {
+                                    Text(
+                                        text = "ПОСЛЕ РАБОТ",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = Color.White,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    )
+                                }
+                            }
+                        } else {
+                            // 50 / 50 side-by-side mode
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .border(1.5.dp, Color(0xFFD97706), RoundedCornerShape(12.dp))
+                                ) {
+                                    Image(
+                                        bitmap = bmpBefore.asImageBitmap(),
+                                        contentDescription = "Фото ДО работ",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                    Surface(
+                                        color = Color(0xFFD97706).copy(alpha = 0.92f),
+                                        shape = RoundedCornerShape(8.dp),
+                                        modifier = Modifier
+                                            .align(Alignment.TopStart)
+                                            .padding(8.dp)
+                                    ) {
+                                        Text(
+                                            text = "ДО • ${beforePhoto?.capturedAtText.orEmpty()}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color.White,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
+
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .border(1.5.dp, Color(0xFF16A34A), RoundedCornerShape(12.dp))
+                                ) {
+                                    Image(
+                                        bitmap = bmpAfter.asImageBitmap(),
+                                        contentDescription = "Фото ПОСЛЕ работ",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                    Surface(
+                                        color = Color(0xFF16A34A).copy(alpha = 0.92f),
+                                        shape = RoundedCornerShape(8.dp),
+                                        modifier = Modifier
+                                            .align(Alignment.TopStart)
+                                            .padding(8.dp)
+                                    ) {
+                                        Text(
+                                            text = "ПОСЛЕ • ${afterPhoto?.capturedAtText.orEmpty()}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color.White,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "Подготовка кадров «До / После»...",
+                                color = Color(0xFF94A3B8),
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
+                    }
+                }
+
+                // Slider bar for curtain mode
+                if (!isSideBySideMode) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "ДО",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color(0xFFF59E0B)
+                        )
+                        Slider(
+                            value = sliderPosition,
+                            onValueChange = { sliderPosition = it.coerceIn(0.05f, 0.95f) },
+                            colors = SliderDefaults.colors(
+                                thumbColor = Color(0xFF38BDF8),
+                                activeTrackColor = Color(0xFFF59E0B),
+                                inactiveTrackColor = Color(0xFF22C55E)
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("before_after_curtain_slider")
+                        )
+                        Text(
+                            text = "ПОСЛЕ",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = Color(0xFF22C55E)
+                        )
+                    }
+                }
+
+                // Selector of which photo is ДО and which is ПОСЛЕ
+                Surface(
+                    color = Color(0xFF1E293B),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Кадр «ДО»: ${beforePhoto?.cleanCommentWithoutStagePrefix?.ifBlank { "Фото #${photos.indexOf(beforePhoto) + 1}" }.orEmpty()}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFFFBBF24),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (canEditTags && beforePhoto != null && beforePhoto.detectedStage != PhotoReportStage.BEFORE) {
+                                Text(
+                                    text = "Закрепить [ДО]",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF38BDF8),
+                                    modifier = Modifier
+                                        .clickable { onUpdatePhotoStage(beforePhoto.id, PhotoReportStage.BEFORE) }
+                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            photos.forEachIndexed { idx, item ->
+                                val selected = item.id == beforePhoto?.id
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = { beforePhotoId = item.id },
+                                    label = {
+                                        Text(
+                                            text = "ДО #${idx + 1} (${item.detectedStage.shortBadgeRu})",
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                    },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = Color(0xFFD97706),
+                                        selectedLabelColor = Color.White,
+                                        containerColor = Color(0xFF0F172A),
+                                        labelColor = Color(0xFFCBD5E1)
+                                    )
+                                )
+                            }
+                        }
+
+                        HorizontalDivider(color = Color(0xFF334155))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Кадр «ПОСЛЕ»: ${afterPhoto?.cleanCommentWithoutStagePrefix?.ifBlank { "Фото #${photos.indexOf(afterPhoto) + 1}" }.orEmpty()}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFF4ADE80),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (canEditTags && afterPhoto != null && afterPhoto.detectedStage != PhotoReportStage.AFTER) {
+                                Text(
+                                    text = "Закрепить [ПОСЛЕ]",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF38BDF8),
+                                    modifier = Modifier
+                                        .clickable { onUpdatePhotoStage(afterPhoto.id, PhotoReportStage.AFTER) }
+                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            photos.forEachIndexed { idx, item ->
+                                val selected = item.id == afterPhoto?.id
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = { afterPhotoId = item.id },
+                                    label = {
+                                        Text(
+                                            text = "ПОСЛЕ #${idx + 1} (${item.detectedStage.shortBadgeRu})",
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                    },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = Color(0xFF16A34A),
+                                        selectedLabelColor = Color.White,
+                                        containerColor = Color(0xFF0F172A),
+                                        labelColor = Color(0xFFCBD5E1)
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Диалог быстрой фиксации дефекта и требуемого ЗИП прямо из карточки задачи или во время обхода.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun QuickReportDefectDialog(
+    currentUser: CorporateEmployee,
+    sourceTask: TaskDocument? = null,
+    onDismiss: () -> Unit,
+    onSaveDefect: (
+        equipmentNode: String,
+        serviceTag: String,
+        title: String,
+        description: String,
+        requiredZip: String,
+        priority: TaskPriority,
+        convertToTomorrowTaskImmediately: Boolean
+    ) -> Unit
+) {
+    val nodePresets = remember {
+        listOf(
+            "ШУ-3 • Клеммник X4",
+            "МНА-2 • Подшипниковый узел",
+            "Датчик Метран-150",
+            "Задвижка №14 • Электропривод",
+            "Кабельная эстакада • Лоток КВВГ",
+            "ПЛК САиТМ • Модуль AI 4-20 мА"
+        )
+    }
+    val serviceOptions = remember { listOf("УЭСАиТМ", "ОГЭ", "ОГМ", "ОЭН") }
+
+    var equipmentNode by remember(sourceTask) {
+        mutableStateOf(
+            sourceTask?.tags?.firstOrNull { it.isNotBlank() }
+                ?: "ШУ-3 • Клеммник X4"
+        )
+    }
+    var selectedService by remember { mutableStateOf("УЭСАиТМ") }
+    var defectTitle by remember(sourceTask) {
+        mutableStateOf(
+            if (sourceTask != null) "Замечание при обходе: ${sourceTask.title.take(45)}" else ""
+        )
+    }
+    var defectDescription by remember { mutableStateOf("") }
+    var requiredZip by remember { mutableStateOf("") }
+    var selectedPriority by remember { mutableStateOf(TaskPriority.HIGH) }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 6.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("quick_report_defect_dialog")
+        ) {
+            Column(
+                modifier = Modifier
+                    .padding(18.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Build,
+                            contentDescription = null,
+                            tint = Color(0xFFD97706)
+                        )
+                        Column {
+                            Text(
+                                text = "Зафиксировать дефект и ЗИП",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                            Text(
+                                text = "Полевой журнал замечаний по оборудованию участка",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    IconButton(onClick = onDismiss) {
+                        Icon(imageVector = Icons.Default.Close, contentDescription = "Закрыть")
+                    }
+                }
+
+                Text(
+                    text = "Быстрый выбор узла оборудования:",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    nodePresets.forEach { preset ->
+                        FilterChip(
+                            selected = equipmentNode == preset,
+                            onClick = { equipmentNode = preset },
+                            label = { Text(preset, style = MaterialTheme.typography.labelSmall) }
+                        )
+                    }
+                }
+
+                OutlinedTextField(
+                    value = equipmentNode,
+                    onValueChange = { equipmentNode = it },
+                    label = { Text("Узел / агрегат / шкаф / датчик") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("defect_node_input")
+                )
+
+                Text(
+                    text = "Служба эксплуатации:",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    serviceOptions.forEach { srv ->
+                        FilterChip(
+                            selected = selectedService == srv,
+                            onClick = { selectedService = srv },
+                            label = { Text(srv) }
+                        )
+                    }
+                }
+
+                OutlinedTextField(
+                    value = defectTitle,
+                    onValueChange = { defectTitle = it },
+                    label = { Text("Суть дефекта / неисправности") },
+                    placeholder = { Text("Напр.: Ослабление клеммы X4:12, подтекание сальника...") },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("defect_title_input")
+                )
+
+                OutlinedTextField(
+                    value = requiredZip,
+                    onValueChange = { requiredZip = it },
+                    label = { Text("Требуемый ЗИП и расходные материалы") },
+                    placeholder = { Text("Напр.: Клемма WAGO 2.5 мм² — 2 шт., ввод М20х1.5 Ex d...") },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("defect_zip_input")
+                )
+
+                OutlinedTextField(
+                    value = defectDescription,
+                    onValueChange = { defectDescription = it },
+                    label = { Text("Подробности осмотра и рекомендации") },
+                    minLines = 2,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("defect_description_input")
+                )
+
+                Text(
+                    text = "Приоритет устранения:",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    TaskPriority.entries.forEach { prio ->
+                        FilterChip(
+                            selected = selectedPriority == prio,
+                            onClick = { selectedPriority = prio },
+                            label = { Text(prio.titleRu, style = MaterialTheme.typography.labelSmall) }
+                        )
+                    }
+                }
+
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Button(
+                        onClick = {
+                            if (defectTitle.isNotBlank() && equipmentNode.isNotBlank()) {
+                                onSaveDefect(
+                                    equipmentNode.trim(),
+                                    selectedService,
+                                    defectTitle.trim(),
+                                    defectDescription.trim(),
+                                    requiredZip.trim(),
+                                    selectedPriority,
+                                    false
+                                )
+                            }
+                        },
+                        enabled = defectTitle.isNotBlank() && equipmentNode.isNotBlank(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("save_defect_to_journal_button")
+                    ) {
+                        Icon(imageVector = Icons.Default.Add, contentDescription = null)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Записать в Журнал дефектов и ЗИП")
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            if (defectTitle.isNotBlank() && equipmentNode.isNotBlank()) {
+                                onSaveDefect(
+                                    equipmentNode.trim(),
+                                    selectedService,
+                                    defectTitle.trim(),
+                                    defectDescription.trim(),
+                                    requiredZip.trim(),
+                                    selectedPriority,
+                                    true
+                                )
+                            }
+                        },
+                        enabled = defectTitle.isNotBlank() && equipmentNode.isNotBlank(),
+                        border = BorderStroke(1.5.dp, Color(0xFF0284C7)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("save_defect_and_plan_tomorrow_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Event,
+                            contentDescription = null,
+                            tint = Color(0xFF0284C7)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Записать и сразу «В план на завтра»",
+                            color = Color(0xFF0284C7),
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Полный диалог «Журнал дефектов и ЗИП по оборудованию» с фильтрами по службам и статусам
+ * и кнопкой 1-клик «В план на завтра (Создать задачу)».
+ */
+@Composable
+fun EquipmentDefectJournalDialog(
+    defects: List<EquipmentDefectEntry>,
+    currentUser: CorporateEmployee,
+    employees: List<CorporateEmployee>,
+    onCreateDefectClick: () -> Unit,
+    onConvertDefectToTomorrowTask: (defect: EquipmentDefectEntry, assignee: CorporateEmployee) -> Unit,
+    onMarkDefectResolved: (defectId: String) -> Unit,
+    onDeleteDefect: (defectId: String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var selectedStatusFilter by remember { mutableStateOf<EquipmentDefectStatus?>(null) }
+    var selectedServiceFilter by remember { mutableStateOf("ВСЕ") }
+    var selectedAssigneeIndex by remember(employees) {
+        val defaultIdx = employees.indexOfFirst { it.id == currentUser.id }.coerceAtLeast(0)
+        mutableIntStateOf(defaultIdx)
+    }
+
+    val targetAssignee = employees.getOrElse(selectedAssigneeIndex) { currentUser }
+
+    val filteredDefects = remember(defects, selectedStatusFilter, selectedServiceFilter) {
+        defects.filter { entry ->
+            val statusOk = selectedStatusFilter == null || entry.status == selectedStatusFilter
+            val serviceOk = selectedServiceFilter == "ВСЕ" || entry.serviceTag.equals(selectedServiceFilter, ignoreCase = true)
+            statusOk && serviceOk
+        }.sortedByDescending { it.createdAtMillis }
+    }
+
+    val openCount = remember(defects) { defects.count { it.status == EquipmentDefectStatus.OPEN } }
+    val inPlanCount = remember(defects) { defects.count { it.status == EquipmentDefectStatus.IN_PLAN } }
+    val resolvedCount = remember(defects) { defects.count { it.status == EquipmentDefectStatus.RESOLVED } }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(12.dp)
+                .testTag("equipment_defect_journal_dialog"),
+            shape = RoundedCornerShape(22.dp),
+            color = MaterialTheme.colorScheme.surface
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                // Header
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Surface(
+                            color = Color(0xFFFFF7ED),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, Color(0xFFFDBA74))
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Build,
+                                contentDescription = null,
+                                tint = Color(0xFFEA580C),
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+                        Column {
+                            Text(
+                                text = "Журнал дефектов и ЗИП",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                            Text(
+                                text = "Открыто: $openCount • В плане: $inPlanCount • Устранено: $resolvedCount",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.testTag("close_defect_journal_button")
+                    ) {
+                        Icon(imageVector = Icons.Default.Close, contentDescription = "Закрыть")
+                    }
+                }
+
+                // Top action button: add new defect
+                Button(
+                    onClick = onCreateDefectClick,
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEA580C)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("add_new_defect_button")
+                ) {
+                    Icon(imageVector = Icons.Default.Add, contentDescription = null)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Зафиксировать новый дефект / потребность в ЗИП",
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                // Target assignee selector for 1-click "В план на завтра"
+                if (employees.isNotEmpty()) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "Исполнитель при переводе дефекта «В план на завтра»:",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                employees.forEachIndexed { idx, emp ->
+                                    FilterChip(
+                                        selected = idx == selectedAssigneeIndex,
+                                        onClick = { selectedAssigneeIndex = idx },
+                                        label = {
+                                            Text(
+                                                text = "${emp.shortName} (${emp.role.titleRu})",
+                                                style = MaterialTheme.typography.labelSmall
+                                            )
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Status & Service filter chips
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    FilterChip(
+                        selected = selectedStatusFilter == null,
+                        onClick = { selectedStatusFilter = null },
+                        label = { Text("Все (${defects.size})") }
+                    )
+                    EquipmentDefectStatus.entries.forEach { st ->
+                        FilterChip(
+                            selected = selectedStatusFilter == st,
+                            onClick = { selectedStatusFilter = st },
+                            label = { Text(st.titleRu) }
+                        )
+                    }
+                    listOf("ВСЕ", "УЭСАиТМ", "ОГЭ", "ОГМ", "ОЭН").forEach { srv ->
+                        FilterChip(
+                            selected = selectedServiceFilter == srv,
+                            onClick = { selectedServiceFilter = srv },
+                            label = { Text(if (srv == "ВСЕ") "Все службы" else srv) }
+                        )
+                    }
+                }
+
+                // Defect cards list
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    items(filteredDefects, key = { it.id }) { defect ->
+                        val statusColor = when (defect.status) {
+                            EquipmentDefectStatus.OPEN -> Color(0xFFDC2626)
+                            EquipmentDefectStatus.IN_PLAN -> Color(0xFF0284C7)
+                            EquipmentDefectStatus.RESOLVED -> Color(0xFF16A34A)
+                        }
+                        Card(
+                            shape = RoundedCornerShape(16.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.surface
+                            ),
+                            border = BorderStroke(1.dp, statusColor.copy(alpha = 0.35f)),
+                            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("defect_card_${defect.id}")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Surface(
+                                            color = statusColor.copy(alpha = 0.14f),
+                                            shape = RoundedCornerShape(8.dp)
+                                        ) {
+                                            Text(
+                                                text = defect.status.titleRu,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = statusColor,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                            )
+                                        }
+                                        Surface(
+                                            color = Color(0xFF1E293B),
+                                            shape = RoundedCornerShape(8.dp)
+                                        ) {
+                                            Text(
+                                                text = defect.serviceTag,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color.White,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                            )
+                                        }
+                                        Text(
+                                            text = "Приоритет: ${defect.priorityEnum.titleRu}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+
+                                    if (currentUser.role.isAdminOrHead) {
+                                        IconButton(
+                                            onClick = { onDeleteDefect(defect.id) },
+                                            modifier = Modifier.size(32.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.DeleteOutline,
+                                                contentDescription = "Удалить запись дефекта",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                }
+
+                                // Equipment node badge
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Warning,
+                                        contentDescription = null,
+                                        tint = Color(0xFFD97706),
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = defect.equipmentNode,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = Color(0xFFB45309)
+                                    )
+                                }
+
+                                Text(
+                                    text = defect.title,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = FontWeight.Bold
+                                )
+
+                                if (defect.description.isNotBlank()) {
+                                    Text(
+                                        text = defect.description,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+
+                                if (defect.requiredZip.isNotBlank()) {
+                                    Surface(
+                                        color = Color(0xFFF0F9FF),
+                                        shape = RoundedCornerShape(10.dp),
+                                        border = BorderStroke(1.dp, Color(0xFFBAE6FD)),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(modifier = Modifier.padding(10.dp)) {
+                                            Text(
+                                                text = "🧰 Требуемый ЗИП и материалы:",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = Color(0xFF0369A1)
+                                            )
+                                            Text(
+                                                text = defect.requiredZip,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = Color(0xFF0C4A6E),
+                                                fontWeight = FontWeight.Medium
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Text(
+                                    text = "Зафиксировал: ${defect.reportedByName.ifBlank { "Сотрудник участка" }}" +
+                                        if (defect.sourceTaskTitle.isNotBlank()) " • при выполнении «${defect.sourceTaskTitle}»" else "",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+
+                                // Action buttons: 1-tap "В план на завтра (Создать задачу)" and "Отметить устранённым"
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    if (defect.status == EquipmentDefectStatus.OPEN) {
+                                        Button(
+                                            onClick = { onConvertDefectToTomorrowTask(defect, targetAssignee) },
+                                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0284C7)),
+                                            modifier = Modifier
+                                                .weight(1.3f)
+                                                .heightIn(min = 44.dp)
+                                                .testTag("convert_defect_to_tomorrow_task_${defect.id}")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Event,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = "В план на завтра (${targetAssignee.shortName})",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+
+                                    if (defect.status != EquipmentDefectStatus.RESOLVED) {
+                                        OutlinedButton(
+                                            onClick = { onMarkDefectResolved(defect.id) },
+                                            border = BorderStroke(1.dp, Color(0xFF16A34A)),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .heightIn(min = 44.dp)
+                                                .testTag("resolve_defect_button_${defect.id}")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.CheckCircle,
+                                                contentDescription = null,
+                                                tint = Color(0xFF16A34A),
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text(
+                                                text = "Устранено",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = Color(0xFF15803D),
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

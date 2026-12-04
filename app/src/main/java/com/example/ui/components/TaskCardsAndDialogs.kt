@@ -470,7 +470,17 @@ fun TaskDetailDialog(
     isHydratingCloudPhotos: Boolean = false,
     hasCloudPhotoSyncError: Boolean = false,
     onRetryCloudSync: () -> Unit = {},
-    onRequestCloudPhotosHydration: () -> Unit = {}
+    onRequestCloudPhotosHydration: () -> Unit = {},
+    onUpdatePhotoStage: (photoId: String, stage: com.example.data.model.PhotoReportStage) -> Unit = { _, _ -> },
+    onReportEquipmentDefect: (
+        equipmentNode: String,
+        serviceTag: String,
+        title: String,
+        description: String,
+        requiredZip: String,
+        priority: TaskPriority,
+        convertToTomorrowTaskImmediately: Boolean
+    ) -> Unit = { _, _, _, _, _, _, _ -> }
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -580,12 +590,19 @@ fun TaskDetailDialog(
     var pendingCameraFilePath by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedPhotoForPreview by remember { mutableStateOf<PhotoReportItem?>(null) }
     var launchNextBurstShot by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var selectedCaptureStage by remember { mutableStateOf(com.example.data.model.PhotoReportStage.GENERAL) }
+    var showBeforeAfterDialog by remember { mutableStateOf(false) }
+    var showQuickReportDefectDialog by remember { mutableStateOf(false) }
 
     val fallbackCameraPreviewLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicturePreview()
     ) { bitmap ->
         if (bitmap != null) {
-            val commentStr = photoComment.trim().ifBlank { "Фотофиксация #${task.photoItems.size + 1}" }
+            val commentStr = PhotoReportItem.formatCommentWithStage(
+                rawComment = photoComment,
+                stage = selectedCaptureStage,
+                fallbackIndex = task.photoItems.size + 1
+            )
             coroutineScope.launch {
                 isProcessingPhoto = true
                 try {
@@ -621,7 +638,11 @@ fun TaskDetailDialog(
         val file = path?.let { File(it) }
         if (success && file != null && file.exists() && file.length() > 0L) {
             val nextIdx = task.photoItems.size + 1
-            val effectiveComment = photoComment.trim().ifBlank { "Фотофиксация #$nextIdx" }
+            val effectiveComment = PhotoReportItem.formatCommentWithStage(
+                rawComment = photoComment,
+                stage = selectedCaptureStage,
+                fallbackIndex = nextIdx
+            )
             coroutineScope.launch {
                 isProcessingPhoto = true
                 val savedPath = try {
@@ -691,11 +712,16 @@ fun TaskDetailDialog(
                         val batch = mutableListOf<Pair<String, String>>()
                         var failed = 0
                         uris.forEachIndexed { idx, uri ->
-                            val itemComment = if (customBaseComment.isNotBlank()) {
-                                if (uris.size > 1) "$customBaseComment (${idx + 1})" else customBaseComment
+                            val rawBase = if (customBaseComment.isNotBlank() && uris.size > 1) {
+                                "$customBaseComment (${idx + 1})"
                             } else {
-                                "Фотофиксация #${baseIndex + idx}"
+                                customBaseComment
                             }
+                            val itemComment = PhotoReportItem.formatCommentWithStage(
+                                rawComment = rawBase,
+                                stage = selectedCaptureStage,
+                                fallbackIndex = baseIndex + idx
+                            )
                             val savedPath = PhotoCaptureUtils.savePickedUriWithStamp(
                                 context = context,
                                 contentUri = uri,
@@ -2035,6 +2061,31 @@ fun TaskDetailDialog(
                                                 }
                                             }
 
+                                            // Метка стадии ДО / ПОСЛЕ в верхнем левом углу миниатюры
+                                            val stage = ph.detectedStage
+                                            if (stage != com.example.data.model.PhotoReportStage.GENERAL) {
+                                                val stageBg = if (stage == com.example.data.model.PhotoReportStage.BEFORE) {
+                                                    Color(0xFFD97706)
+                                                } else {
+                                                    Color(0xFF16A34A)
+                                                }
+                                                Surface(
+                                                    color = stageBg.copy(alpha = 0.92f),
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    modifier = Modifier
+                                                        .align(Alignment.TopStart)
+                                                        .padding(6.dp)
+                                                ) {
+                                                    Text(
+                                                        text = stage.shortBadgeRu,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.ExtraBold,
+                                                        color = Color.White,
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                    )
+                                                }
+                                            }
+
                                             // Метка номера и времени внизу
                                             Surface(
                                                 color = Color.Black.copy(alpha = 0.56f),
@@ -2142,6 +2193,26 @@ fun TaskDetailDialog(
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.SemiBold
                                 )
+                            }
+
+                            if (photos.size >= 2) {
+                                OutlinedButton(
+                                    onClick = { showBeforeAfterDialog = true },
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.2.dp, Color(0xFF0284C7)),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 46.dp)
+                                        .testTag("task_compare_before_after_button")
+                                ) {
+                                    Text(
+                                        text = "🔀 Сравнить фото «До / После» (шторка и 50/50)",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFF0284C7)
+                                    )
+                                }
                             }
                         }
 
@@ -2278,6 +2349,34 @@ fun TaskDetailDialog(
                                 }
                             }
 
+                            // Переключатель маркировки фото: Обычное / [ДО] / [ПОСЛЕ]
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Метка кадра:",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                com.example.data.model.PhotoReportStage.entries.forEach { st ->
+                                    FilterChip(
+                                        selected = selectedCaptureStage == st,
+                                        onClick = { selectedCaptureStage = st },
+                                        label = {
+                                            Text(
+                                                text = st.titleRu,
+                                                style = MaterialTheme.typography.labelSmall
+                                            )
+                                        },
+                                        modifier = Modifier.testTag("photo_stage_chip_${st.code}")
+                                    )
+                                }
+                            }
+
                             // Компактная строка: подпись к фото + тумблер серии кадров
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -2312,6 +2411,24 @@ fun TaskDetailDialog(
                                     modifier = Modifier.testTag("continuous_camera_switch")
                                 )
                             }
+                        }
+
+                        // Кнопка быстрой фиксации дефекта и требуемого ЗИП при обходе / выполнении задачи
+                        OutlinedButton(
+                            onClick = { showQuickReportDefectDialog = true },
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, Color(0xFFD97706)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 44.dp)
+                                .testTag("task_report_defect_zip_button")
+                        ) {
+                            Text(
+                                text = "🔧 Зафиксировать дефект / потребность в ЗИП по узлу",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFFD97706)
+                            )
                         }
                     }
 
@@ -2660,6 +2777,31 @@ fun TaskDetailDialog(
             isUploadingPhotosToCloud = isUploadingPhotosToCloud,
             hasCloudPhotoSyncError = hasCloudPhotoSyncError,
             onRetryCloudSync = onRetryCloudSync
+        )
+    }
+
+    if (showBeforeAfterDialog) {
+        val dialogPhotos = task.decodedPhotos()
+        if (dialogPhotos.size >= 2) {
+            BeforeAfterPhotoComparisonDialog(
+                photos = dialogPhotos,
+                taskTitle = task.title,
+                canEditTags = task.taskStatus != TaskStatus.APPROVED,
+                onUpdatePhotoStage = onUpdatePhotoStage,
+                onDismiss = { showBeforeAfterDialog = false }
+            )
+        }
+    }
+
+    if (showQuickReportDefectDialog) {
+        QuickReportDefectDialog(
+            currentUser = activeEmployee,
+            sourceTask = task,
+            onDismiss = { showQuickReportDefectDialog = false },
+            onSaveDefect = { node, srv, title, desc, zip, prio, toTomorrow ->
+                onReportEquipmentDefect(node, srv, title, desc, zip, prio, toTomorrow)
+                showQuickReportDefectDialog = false
+            }
         )
     }
 

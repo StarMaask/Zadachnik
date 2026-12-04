@@ -3691,7 +3691,19 @@ fun RpgProgressionScreen(
     onContributeSiteTotem: (Int) -> Unit = {},
     onOpenMysteryBox: () -> Unit = {},
     onAdminUpdateShopPrice: (String, String, Int) -> Unit = { _, _, _ -> },
-    onAdminResetShopPrices: () -> Unit = {}
+    onAdminResetShopPrices: () -> Unit = {},
+    onAdminCreateCustomQuest: (
+        titleRu: String,
+        descriptionRu: String,
+        cadence: QuestCadence,
+        metricType: com.example.domain.rpg.QuestMetricType,
+        targetCount: Int,
+        xpReward: Int,
+        coinsReward: Int,
+        reputationReward: Int,
+        minRoleWeight: Int
+    ) -> Unit = { _, _, _, _, _, _, _, _, _ -> },
+    onAdminDeleteCustomQuest: (String) -> Unit = {}
 ) {
     val viewerProfile = remember(rpgState, activeEmployee) {
         rpgState.profileForEmployee(activeEmployee)
@@ -3729,6 +3741,8 @@ fun RpgProgressionScreen(
     var initialShopDialogTab by remember { mutableIntStateOf(0) }
     var showFullProfileDetailsDialog by remember { mutableStateOf(false) }
     var showAdminPriceEditorFromScreen by remember { mutableStateOf(false) }
+    var showPersonalIdCardDialog by remember { mutableStateOf(false) }
+    var showAdminQuestConstructorDialog by remember { mutableStateOf(false) }
 
     val tabTitles = listOf("Мой прогресс", "Рейтинг", "Инвентарь и Навыки")
 
@@ -3831,6 +3845,12 @@ fun RpgProgressionScreen(
                         }
                     },
                     onOpenProfileDetails = { showFullProfileDetailsDialog = true },
+                    onOpenPersonalIdCard = { showPersonalIdCardDialog = true },
+                    onOpenQuestConstructor = if (activeEmployee.role.isAdmin || activeEmployee.role == CorporateRole.HEAD) {
+                        { showAdminQuestConstructorDialog = true }
+                    } else {
+                        null
+                    },
                     onJumpToSkillsTab = { selectedTab = 2 },
                     onRequestAdjust = { adjustTarget = targetEmployee },
                     onRequestPrestige = { showPrestigeConfirm = true },
@@ -3934,6 +3954,28 @@ fun RpgProgressionScreen(
                 }
             },
             onDismiss = { showFullProfileDetailsDialog = false }
+        )
+    }
+
+    if (showPersonalIdCardDialog) {
+        val idCardData = remember(targetEmployee, rpgState) {
+            RpgProgressionEngine.buildPersonalRpgIdCardData(
+                employee = targetEmployee,
+                state = rpgState
+            )
+        }
+        com.example.ui.components.PersonalRpgIdCardDialog(
+            cardData = idCardData,
+            onDismiss = { showPersonalIdCardDialog = false }
+        )
+    }
+
+    if (showAdminQuestConstructorDialog) {
+        com.example.ui.components.AdminQuestConstructorDialog(
+            customQuests = rpgState.config.customQuests,
+            onSaveCustomQuest = onAdminCreateCustomQuest,
+            onDeleteCustomQuest = onAdminDeleteCustomQuest,
+            onDismiss = { showAdminQuestConstructorDialog = false }
         )
     }
 
@@ -4077,6 +4119,8 @@ private fun RpgMyProgressTabContent(
     onOpenAvatarPicker: () -> Unit,
     onOpenCrystalShopTab: (Int) -> Unit = {},
     onOpenProfileDetails: () -> Unit,
+    onOpenPersonalIdCard: () -> Unit = {},
+    onOpenQuestConstructor: (() -> Unit)? = null,
     onJumpToSkillsTab: () -> Unit,
     onRequestAdjust: () -> Unit,
     onRequestPrestige: () -> Unit,
@@ -4101,6 +4145,7 @@ private fun RpgMyProgressTabContent(
                 onOpenAvatarPicker = onOpenAvatarPicker,
                 onOpenCrystalShopTab = onOpenCrystalShopTab,
                 onOpenProfileDetails = onOpenProfileDetails,
+                onOpenPersonalIdCard = onOpenPersonalIdCard,
                 onClickSpButton = onJumpToSkillsTab,
                 onRequestAdjust = onRequestAdjust,
                 onRequestPrestige = onRequestPrestige
@@ -4121,7 +4166,8 @@ private fun RpgMyProgressTabContent(
                 targetEmployee = targetEmployee,
                 profile = profile,
                 rpgState = rpgState,
-                currentEpochDay = currentEpochDay
+                currentEpochDay = currentEpochDay,
+                onOpenQuestConstructor = onOpenQuestConstructor
             )
         }
     }
@@ -4148,6 +4194,7 @@ private fun RpgHeroSummaryCard(
     onOpenAvatarPicker: () -> Unit,
     onOpenCrystalShopTab: (Int) -> Unit = {},
     onOpenProfileDetails: () -> Unit,
+    onOpenPersonalIdCard: () -> Unit = {},
     onClickSpButton: () -> Unit,
     onRequestAdjust: () -> Unit,
     onRequestPrestige: () -> Unit
@@ -4419,37 +4466,52 @@ private fun RpgHeroSummaryCard(
                 }
             }
 
-            if (canAdjust || (isSelf && level.isMaxLevel)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onOpenPersonalIdCard,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 44.dp)
+                        .testTag("rpg_open_personal_id_card_button")
                 ) {
-                    if (isSelf && level.isMaxLevel) {
-                        Button(
-                            onClick = onRequestPrestige,
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD97706)),
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 48.dp)
-                                .testTag("rpg_prestige_button")
-                        ) {
-                            Icon(Icons.Default.WorkspacePremium, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Престиж")
-                        }
+                    Text(
+                        text = "🪪 Карта-удостоверение (PNG)",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                if (isSelf && level.isMaxLevel) {
+                    Button(
+                        onClick = onRequestPrestige,
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD97706)),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 44.dp)
+                            .testTag("rpg_prestige_button")
+                    ) {
+                        Icon(Icons.Default.WorkspacePremium, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Престиж")
                     }
-                    if (canAdjust) {
-                        OutlinedButton(
-                            onClick = onRequestAdjust,
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 48.dp)
-                                .testTag("rpg_manual_adjust_button")
-                        ) {
-                            Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Корректировка XP/Реп.")
-                        }
+                }
+                if (canAdjust) {
+                    OutlinedButton(
+                        onClick = onRequestAdjust,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 44.dp)
+                            .testTag("rpg_manual_adjust_button")
+                    ) {
+                        Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Корр. XP", maxLines = 1)
                     }
                 }
             }
@@ -4816,11 +4878,12 @@ private fun RpgQuestsAndAchievementsSection(
     targetEmployee: CorporateEmployee,
     profile: EmployeeRpgProfile,
     rpgState: RpgWorkspaceState,
-    currentEpochDay: Long
+    currentEpochDay: Long,
+    onOpenQuestConstructor: (() -> Unit)? = null
 ) {
     val weekNum = currentEpochDay / 7L
-    val availableQuests = remember(targetEmployee.role) {
-        RpgProgressionEngine.questCatalog.filter {
+    val availableQuests = remember(targetEmployee.role, rpgState.config.customQuests) {
+        RpgProgressionEngine.effectiveQuestCatalog(rpgState.config).filter {
             targetEmployee.role.hierarchyWeight >= it.minRoleWeight
         }
     }
@@ -4839,20 +4902,41 @@ private fun RpgQuestsAndAchievementsSection(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.AutoAwesome,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Text(
-                        text = "Мои квесты",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.AutoAwesome,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = "Мои квесты (${availableQuests.size})",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    if (onOpenQuestConstructor != null) {
+                        OutlinedButton(
+                            onClick = onOpenQuestConstructor,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            modifier = Modifier
+                                .heightIn(min = 36.dp)
+                                .testTag("open_admin_quest_constructor_button")
+                        ) {
+                            Text(
+                                text = "+ Конструктор квестов",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
                 }
                 availableQuests.forEach { quest ->
                     val periodKey = when (quest.cadence) {
@@ -6525,8 +6609,13 @@ private fun QuestRowCard(
                         modifier = Modifier.size(18.dp)
                     )
                 } else {
+                    val rewardLabel = if (quest.coinsReward > 0) {
+                        "+${quest.xpReward} XP • +${quest.coinsReward} 💎"
+                    } else {
+                        "+${quest.xpReward} XP"
+                    }
                     Text(
-                        text = "+${quest.xpReward} XP",
+                        text = rewardLabel,
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary

@@ -822,15 +822,39 @@ fun StatisticsDashboardScreen(
     onActivatePrestige: () -> Unit = {},
     onSetLeaderboardPrivacy: (LeaderboardPrivacy) -> Unit = {},
     onAdjustEmployeeRpg: (CorporateEmployee, Int, Int, String) -> Unit = { _, _, _, _ -> },
+    onAdminCreateCustomQuest: (
+        titleRu: String,
+        descriptionRu: String,
+        cadence: com.example.domain.rpg.QuestCadence,
+        metricType: com.example.domain.rpg.QuestMetricType,
+        targetCount: Int,
+        xpReward: Int,
+        coinsReward: Int,
+        reputationReward: Int,
+        minRoleWeight: Int
+    ) -> Unit = { _, _, _, _, _, _, _, _, _ -> },
+    onAdminDeleteCustomQuest: (String) -> Unit = {},
     onTaskClick: (TaskDocument) -> Unit = {},
     onExportStats: (ExportFormat) -> Unit
 ) {
     val isWorkerRole = activeEmployee.role == CorporateRole.WORKER
     val isItrRole = activeEmployee.role == CorporateRole.ITR
+    val isAdminOrHead = activeEmployee.role.isAdmin || activeEmployee.role == CorporateRole.HEAD
     var selectedPeriod by remember { mutableStateOf(StatsPeriodFilter.MONTH) }
     var itrPersonalOnlyScope by remember { mutableStateOf(false) }
     var selectedStatsViewTab by remember { mutableStateOf(0) } // 0 = Показатели сводки, 1 = Выполненные задачи, 2 = RPG и рейтинг
     val showOnlyPersonalStats = isWorkerRole || (isItrRole && itrPersonalOnlyScope)
+    var showBottlenecksDialog by remember { mutableStateOf(false) }
+    var showQuestConstructorDialog by remember { mutableStateOf(false) }
+
+    val bottlenecksReport = remember(allTasks, availableEmployees, rpgState, currentEpochDay) {
+        com.example.domain.rpg.RpgProgressionEngine.analyzeSiteBottlenecks(
+            tasks = allTasks,
+            employees = availableEmployees,
+            state = rpgState,
+            currentEpochDay = currentEpochDay
+        )
+    }
 
     val currentLocalDate = remember(currentEpochDay) { LocalDate.ofEpochDay(currentEpochDay) }
     val ruLocale = remember { Locale.forLanguageTag("ru-RU") }
@@ -1067,6 +1091,17 @@ fun StatisticsDashboardScreen(
                         }
                     }
                 }
+            }
+        }
+
+        // Дашборд «Узкие места участка» и Конструктор квестов для Руководителя и Администратора
+        if (isAdminOrHead) {
+            item {
+                com.example.ui.components.SiteBottlenecksSummaryCard(
+                    report = bottlenecksReport,
+                    onOpenFullReport = { showBottlenecksDialog = true },
+                    onOpenQuestConstructor = { showQuestConstructorDialog = true }
+                )
             }
         }
 
@@ -1583,6 +1618,22 @@ fun StatisticsDashboardScreen(
             }
         }
         }
+    }
+
+    if (showBottlenecksDialog) {
+        com.example.ui.components.SiteBottlenecksDashboardDialog(
+            report = bottlenecksReport,
+            onDismiss = { showBottlenecksDialog = false }
+        )
+    }
+
+    if (showQuestConstructorDialog) {
+        com.example.ui.components.AdminQuestConstructorDialog(
+            customQuests = rpgState.config.customQuests,
+            onSaveCustomQuest = onAdminCreateCustomQuest,
+            onDeleteCustomQuest = onAdminDeleteCustomQuest,
+            onDismiss = { showQuestConstructorDialog = false }
+        )
     }
 }
 

@@ -5,6 +5,7 @@ import com.example.data.model.CorporateRole
 import com.example.data.model.TaskDocument
 import com.example.data.model.TaskPriority
 import com.example.data.model.TaskStatus
+import com.example.data.seed.CorporateSeedData
 import kotlin.math.roundToInt
 
 data class RpgOperationResult(
@@ -3139,7 +3140,7 @@ object RpgProgressionEngine {
         val weekNum = currentEpochDay / 7L
 
         val nextProgressList = profile.questProgress.toMutableList()
-        questCatalog.filter { employee.role.hierarchyWeight >= it.minRoleWeight }.forEach { quest ->
+        effectiveQuestCatalog(working.config).filter { employee.role.hierarchyWeight >= it.minRoleWeight }.forEach { quest ->
             val periodKey = when (quest.cadence) {
                 QuestCadence.DAILY -> "D_$currentEpochDay"
                 QuestCadence.WEEKLY -> "W_$weekNum"
@@ -3185,6 +3186,7 @@ object RpgProgressionEngine {
                     type = XpTransactionType.QUEST_REWARD,
                     xpDelta = quest.xpReward,
                     reputationDelta = quest.reputationReward,
+                    coinsDelta = quest.coinsReward,
                     appliedMultipliersSummary = quest.cadence.titleRu,
                     reason = "Завершён квест «${quest.titleRu}»",
                     actorId = employee.id,
@@ -3207,6 +3209,346 @@ object RpgProgressionEngine {
         profile = working.profiles.getValue(employee.id).copy(questProgress = nextProgressList)
         working = working.copy(profiles = working.profiles + (employee.id to profile))
         return working to completedIds
+    }
+
+    /**
+     * Полный каталог активных квестов: базовые производственные + созданные Администратором/Руководителем.
+     */
+    fun effectiveQuestCatalog(config: GamificationConfig): List<Quest> =
+        (questCatalog + config.customQuests).distinctBy { it.id }
+
+    /**
+     * Конструктор квестов для Администратора / Руководителя: создание или обновление пользовательского квеста.
+     */
+    fun createOrUpdateCustomQuestByAdmin(
+        state: RpgWorkspaceState,
+        actor: CorporateEmployee,
+        questId: String = "",
+        titleRu: String,
+        descriptionRu: String,
+        cadence: QuestCadence,
+        metricType: QuestMetricType,
+        targetCount: Int,
+        xpReward: Int,
+        coinsReward: Int = 0,
+        reputationReward: Int = 2,
+        minRoleWeight: Int = CorporateRole.WORKER.hierarchyWeight
+    ): Pair<RpgWorkspaceState, String> {
+        if (!actor.role.isAdmin && actor.role != CorporateRole.HEAD) {
+            return state to "Конструктор квестов доступен только Администратору или Руководителю участка"
+        }
+        val cleanTitle = titleRu.trim()
+        if (cleanTitle.isBlank()) {
+            return state to "Укажите название квеста"
+        }
+        val resolvedId = questId.trim().ifBlank { "q_custom_${System.currentTimeMillis()}" }
+        val newQuest = Quest(
+            id = resolvedId,
+            titleRu = cleanTitle,
+            descriptionRu = descriptionRu.trim().ifBlank { "Производственное задание участка: $cleanTitle" },
+            cadence = cadence,
+            metricType = metricType,
+            targetCount = targetCount.coerceIn(1, 500),
+            xpReward = xpReward.coerceIn(5, 5000),
+            coinsReward = coinsReward.coerceIn(0, 2000),
+            reputationReward = reputationReward.coerceIn(0, 25),
+            minRoleWeight = minRoleWeight,
+            isCustomAdminQuest = true
+        )
+        val existingList = state.config.customQuests.toMutableList()
+        val idx = existingList.indexOfFirst { it.id == resolvedId }
+        if (idx >= 0) {
+            existingList[idx] = newQuest
+        } else {
+            existingList.add(0, newQuest)
+        }
+        val updatedState = state.copy(
+            config = state.config.copy(customQuests = existingList)
+        )
+        return updatedState to "Квест «$cleanTitle» (${cadence.titleRu}, цель: ${newQuest.targetCount}) сохранён в каталоге участка"
+    }
+
+    /**
+     * Удаление пользовательского квеста Администратором / Руководителем.
+     */
+    fun deleteCustomQuestByAdmin(
+        state: RpgWorkspaceState,
+        actor: CorporateEmployee,
+        questId: String
+    ): Pair<RpgWorkspaceState, String> {
+        if (!actor.role.isAdmin && actor.role != CorporateRole.HEAD) {
+            return state to "Удаление квестов доступно только Администратору или Руководителю участка"
+        }
+        val existing = state.config.customQuests.firstOrNull { it.id == questId }
+            ?: return state to "Пользовательский квест не найден"
+        val updatedList = state.config.customQuests.filterNot { it.id == questId }
+        return state.copy(
+            config = state.config.copy(customQuests = updatedList)
+        ) to "Квест «${existing.titleRu}» удалён"
+    }
+
+    /**
+     * Формирует полную модель персональной карты-удостоверения (RPG-паспорта сотрудника) для предпросмотра и экспорта в PNG.
+     */
+    fun buildPersonalRpgIdCardData(
+        employee: CorporateEmployee,
+        state: RpgWorkspaceState,
+        organizationName: String = CorporateSeedData.DEFAULT_ORG_NAME
+    ): PersonalRpgIdCardData {
+        val profile = state.profileForEmployee(employee)
+        val userLevel = resolveUserLevel(profile.totalXp, state.config)
+        val status = resolveUserStatus(employee.role, userLevel.level)
+        val service = resolveEmployeeServiceSpecialization(employee)
+        val preset = resolveAvatarPresetForEmployee(employee, profile)
+        val equippedTitle = inventoryCatalog
+            .firstOrNull { it.id == profile.inventory.equippedTitleId }
+            ?.nameRu
+            ?: status.titleRu
+        val equippedBadge = inventoryCatalog
+            .firstOrNull { it.id == profile.inventory.equippedBadgeId }
+            ?.nameRu
+            ?: "Штамп ОТК / ГОСТ"
+        val equippedFrame = inventoryCatalog
+            .firstOrNull { it.id == profile.inventory.equippedThemeId }
+            ?.nameRu
+            ?: "Базовая рамка участка"
+
+        val topSkills = profile.skills
+            .filter { it.level > 0 }
+            .sortedByDescending { it.level }
+            .take(3)
+            .mapNotNull { us ->
+                val def = skillCatalog.firstOrNull { it.id == us.skillId } ?: return@mapNotNull null
+                def.titleForService(service) to us.level
+            }
+            .ifEmpty {
+                listOf(
+                    "Производственная дисциплина" to 1,
+                    "Технический регламент ${service.shortTitleRu}" to 1
+                )
+            }
+
+        val codeSuffix = employee.id.filter { it.isLetterOrDigit() }.takeLast(4).uppercase().padStart(4, '0')
+        val certCode = "ЛПДС-${service.code.take(3).uppercase()}-L${userLevel.level.toString().padStart(2, '0')}-$codeSuffix"
+        val today = java.time.LocalDate.now()
+        val issuedDate = "%02d.%02d.%04d".format(today.dayOfMonth, today.monthValue, today.year)
+
+        return PersonalRpgIdCardData(
+            employeeId = employee.id,
+            fullName = employee.fullName.ifBlank { employee.shortName },
+            shortName = employee.shortName,
+            position = employee.position.ifBlank { employee.role.titleRu },
+            roleTitleRu = employee.role.titleRu,
+            organizationName = organizationName.ifBlank { CorporateSeedData.DEFAULT_ORG_NAME },
+            siteName = employee.siteName.ifBlank { CorporateSeedData.DEFAULT_SITE_NAME },
+            subdivisionName = employee.groupName.ifBlank { service.shortTitleRu },
+            serviceTitleRu = service.shortTitleRu,
+            level = userLevel.level,
+            totalXp = profile.totalXp,
+            seasonXp = profile.seasonXp,
+            prestigeLevel = profile.prestige.prestigeLevel,
+            prestigeTitleRu = profile.prestige.emblemTitle,
+            statusRankTitleRu = status.titleRu,
+            statusPerkRu = status.perkRu,
+            equippedTitleRu = equippedTitle,
+            equippedBadgeRu = equippedBadge,
+            equippedFrameRu = equippedFrame,
+            avatarPreset = preset,
+            reputationScore = profile.reputation.score,
+            streakDays = profile.streak.currentDays,
+            coinsBalance = profile.avatarCoins,
+            unlockedAchievementsCount = profile.achievements.size,
+            totalAchievementsCount = achievementCatalog.size,
+            topSkills = topSkills,
+            certificateCode = certCode,
+            issuedDateLabel = issuedDate
+        )
+    }
+
+    /**
+     * Автоматический расчёт дашборда «Узкие места участка» для Руководителя и Администратора:
+     * - какие подразделения и категории работ чаще всего дают переносы (`carryoverCount > 0`),
+     * - по каким видам задач чаще отклоняются фотоотчёты (`REJECTED` / `!rejectionReason.isNullOrBlank()`),
+     * - где накапливается очередь приёмки у ИТР (`ON_REVIEW`).
+     */
+    fun analyzeSiteBottlenecks(
+        tasks: List<TaskDocument>,
+        employees: List<CorporateEmployee>,
+        state: RpgWorkspaceState,
+        currentEpochDay: Long
+    ): SiteBottlenecksReport {
+        val activeTasks = tasks.filter { it.taskStatus != TaskStatus.CANCELLED }
+        val employeesById = employees.associateBy { it.id }
+
+        val rejectionTxByTaskId = state.transactions
+            .filter { it.type == XpTransactionType.REJECTION_PENALTY && it.taskId.isNotBlank() }
+            .groupBy { it.taskId }
+
+        fun isTaskRejectedOrReturned(task: TaskDocument): Boolean =
+            task.taskStatus == TaskStatus.REJECTED ||
+                !task.rejectionReason.isNullOrBlank() ||
+                rejectionTxByTaskId.containsKey(task.id)
+
+        fun resolveSubdivisionName(task: TaskDocument): String {
+            val assigneeSub = employeesById[task.assigneeId]?.groupName?.trim().orEmpty()
+            if (assigneeSub.isNotBlank()) return assigneeSub
+            val groupSub = task.groupName.trim()
+            if (groupSub.isNotBlank()) return groupSub
+            return "Общий производственный участок"
+        }
+
+        fun isCarryoverTask(task: TaskDocument): Boolean =
+            task.carryoverCount > 0L
+
+        fun resolveCarryoverShifts(task: TaskDocument): Int =
+            task.carryoverCount.toInt().coerceAtLeast(0)
+
+        val subdivisionStats = activeTasks
+            .groupBy { resolveSubdivisionName(it) }
+            .map { (subName, subTasks) ->
+                val carryoverTasks = subTasks.filter { isCarryoverTask(it) }
+                val totalShifts = subTasks.sumOf { resolveCarryoverShifts(it) }
+                val rejectedCount = subTasks.count { isTaskRejectedOrReturned(it) }
+                val onReviewCount = subTasks.count { it.taskStatus == TaskStatus.ON_REVIEW }
+                val overdueCount = subTasks.count {
+                    !it.taskStatus.isTerminalOrDone && it.dueDateEpochDay < currentEpochDay
+                }
+                BottleneckSubdivisionStat(
+                    subdivisionName = subName,
+                    totalTasks = subTasks.size,
+                    carryoverTasksCount = carryoverTasks.size,
+                    totalCarryoverShifts = totalShifts,
+                    rejectedOrReturnedCount = rejectedCount,
+                    onReviewCount = onReviewCount,
+                    overdueCount = overdueCount
+                )
+            }
+            .sortedWith(
+                compareByDescending<BottleneckSubdivisionStat> { it.totalCarryoverShifts }
+                    .thenByDescending { it.rejectedOrReturnedCount }
+                    .thenByDescending { it.onReviewCount }
+            )
+
+        val categoryNamesAll = activeTasks.flatMap { task ->
+            val tags = task.visibleTags.map { it.trim() }.filter { it.isNotBlank() }
+            if (tags.isNotEmpty()) tags else listOf(inferTaskCategoryLabel(task))
+        }.distinct()
+
+        val categoryStats = categoryNamesAll.map { category ->
+            val matching = activeTasks.filter { task ->
+                val tags = task.visibleTags.map { it.trim() }.filter { it.isNotBlank() }
+                if (tags.isNotEmpty()) category in tags else inferTaskCategoryLabel(task) == category
+            }
+            val carryCount = matching.count { isCarryoverTask(it) }
+            val rejTasks = matching.filter { isTaskRejectedOrReturned(it) }
+            val sampleReason = rejTasks
+                .mapNotNull { it.rejectionReason?.takeIf { r -> r.isNotBlank() } }
+                .firstOrNull()
+                ?: ""
+            BottleneckCategoryStat(
+                categoryName = category,
+                totalTasks = matching.size,
+                carryoverCount = carryCount,
+                rejectionCount = rejTasks.size,
+                sampleReason = sampleReason
+            )
+        }
+
+        val carryoverHotspots = categoryStats
+            .filter { it.carryoverCount > 0 }
+            .sortedWith(compareByDescending<BottleneckCategoryStat> { it.carryoverCount }.thenByDescending { it.totalTasks })
+            .take(6)
+
+        val rejectionHotspots = categoryStats
+            .filter { it.rejectionCount > 0 }
+            .sortedWith(compareByDescending<BottleneckCategoryStat> { it.rejectionCount }.thenByDescending { it.totalTasks })
+            .take(6)
+
+        val reviewQueue = activeTasks
+            .filter { it.taskStatus == TaskStatus.ON_REVIEW }
+            .map { task ->
+                val waitingDays = (currentEpochDay - task.dueDateEpochDay).coerceAtLeast(0L)
+                val creatorShort = employeesById[task.creatorId]?.shortName
+                val reviewer = if (!creatorShort.isNullOrBlank()) {
+                    creatorShort
+                } else {
+                    task.approvedByName?.takeIf { it.isNotBlank() } ?: "Дежурный ИТР участка"
+                }
+                BottleneckReviewQueueItem(
+                    taskId = task.id,
+                    taskTitle = task.title,
+                    subdivisionName = resolveSubdivisionName(task),
+                    assigneeName = task.assigneeName.ifBlank { "Исполнитель" },
+                    reviewerName = reviewer,
+                    waitingDays = waitingDays,
+                    priority = task.taskPriority,
+                    photoCount = task.photoItems.size
+                )
+            }
+            .sortedWith(
+                compareByDescending<BottleneckReviewQueueItem> { it.waitingDays }
+                    .thenByDescending { it.priority.weight }
+            )
+
+        val totalCarryoverTasks = activeTasks.count { isCarryoverTask(it) }
+        val totalCarryoverShifts = activeTasks.sumOf { resolveCarryoverShifts(it) }
+        val totalRejectedTasks = activeTasks.count { isTaskRejectedOrReturned(it) }
+        val staleOnReviewCount = reviewQueue.count { it.waitingDays >= 1L }
+
+        val recommendations = buildList {
+            val topCarrySub = subdivisionStats.firstOrNull { it.carryoverTasksCount > 0 }
+            if (topCarrySub != null) {
+                add(
+                    "Подразделение «${topCarrySub.subdivisionName}» имеет ${topCarrySub.carryoverTasksCount} перенесённых задач " +
+                        "(${topCarrySub.carryoverRatePercent}% от плана, всего сдвигов: ${topCarrySub.totalCarryoverShifts}). " +
+                        "Проверьте обеспеченность ЗИП и допуски перед выдачей сменного задания."
+                )
+            }
+            val topRejCat = rejectionHotspots.firstOrNull()
+            if (topRejCat != null) {
+                val reasonSuffix = if (topRejCat.sampleReason.isNotBlank()) " Типовое замечание: «${topRejCat.sampleReason}»." else ""
+                add(
+                    "По категории «${topRejCat.categoryName}» зафиксировано ${topRejCat.rejectionCount} возвратов фотоотчётов.$reasonSuffix " +
+                        "Рекомендуется использовать режим фотофиксации с отметками [ДО] и [ПОСЛЕ]."
+                )
+            }
+            if (reviewQueue.isNotEmpty()) {
+                val topWait = reviewQueue.first()
+                add(
+                    "В очереди на приёмке ИТР находится ${reviewQueue.size} задач (из них ожидают ≥1 сут.: $staleOnReviewCount). " +
+                        "Дольше всего ждёт проверки: «${topWait.taskTitle}» (${topWait.assigneeName} → ${topWait.reviewerName})."
+                )
+            }
+            if (isEmpty()) {
+                add("Критических узких мест по переносам, возвратам фотоотчётов и очереди приёмки ИТР на текущий день не выявлено.")
+            }
+        }
+
+        return SiteBottlenecksReport(
+            totalAnalyzedTasks = activeTasks.size,
+            totalCarryoverTasks = totalCarryoverTasks,
+            totalCarryoverShifts = totalCarryoverShifts,
+            totalRejectedTasks = totalRejectedTasks,
+            totalOnReviewTasks = reviewQueue.size,
+            staleOnReviewTasksCount = staleOnReviewCount,
+            subdivisionStats = subdivisionStats,
+            carryoverHotspotCategories = carryoverHotspots,
+            rejectionHotspotCategories = rejectionHotspots,
+            reviewQueueBottlenecks = reviewQueue,
+            recommendations = recommendations
+        )
+    }
+
+    private fun inferTaskCategoryLabel(task: TaskDocument): String {
+        val text = "${task.title} ${task.description}".lowercase()
+        return when {
+            text.contains("шкаф") || text.contains("шу-") || text.contains("клемм") -> "Шкафы САиТМ и клеммники"
+            text.contains("датчик") || text.contains("метран") || text.contains("кипиа") || text.contains("4-20") -> "КИПиА и датчики"
+            text.contains("задвижк") || text.contains("мна") || text.contains("насос") || text.contains("сальник") -> "Насосные агрегаты и арматура"
+            text.contains("кабел") || text.contains("эстакад") || text.contains("ввод") || text.contains("лоток") -> "Кабельные трассы и эстакады"
+            text.contains("схем") || text.contains("акт") || text.contains("журнал") || text.contains("протокол") -> "Исполнительная документация"
+            else -> "Общепроизводственные работы"
+        }
     }
 
     private fun evaluateAchievements(

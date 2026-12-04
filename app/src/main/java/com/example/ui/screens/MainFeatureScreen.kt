@@ -45,6 +45,7 @@ import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Handyman
 import androidx.compose.material.icons.filled.HourglassTop
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.MoreVert
@@ -257,6 +258,7 @@ fun MainFeatureScreen(
     val hydratingPhotoTaskIds by viewModel.hydratingPhotoTaskIds.collectAsStateWithLifecycle()
     val failedPhotoSyncTaskIds by viewModel.failedPhotoSyncTaskIds.collectAsStateWithLifecycle()
     val rpgState by viewModel.rpgState.collectAsStateWithLifecycle()
+    val defectJournal by viewModel.defectJournal.collectAsStateWithLifecycle()
 
     val triggerCloudGoogleConnect: (SiteMemberDocument?) -> Unit = { targetMember ->
         onGoogleSignInClicked(
@@ -313,6 +315,8 @@ fun MainFeatureScreen(
     var showOrgSettingsDialog by remember { mutableStateOf(false) }
     var showThemeSettingsDialog by remember { mutableStateOf(false) }
     var showPendingMemberSheet by remember { mutableStateOf(false) }
+    var showDefectJournalDialog by remember { mutableStateOf(false) }
+    var showQuickAddDefectDialog by remember { mutableStateOf(false) }
 
     val isWorkerRole = activeEmployee.role == CorporateRole.WORKER
     val isAdminOrHead = activeEmployee.role.isAdminOrHead
@@ -491,6 +495,33 @@ fun MainFeatureScreen(
                             }
                         }
 
+                        val openDefectsCount = remember(defectJournal) {
+                            defectJournal.count { entry ->
+                                entry.status == com.example.data.model.EquipmentDefectStatus.OPEN
+                            }
+                        }
+                        IconButton(
+                            onClick = { showDefectJournalDialog = true },
+                            modifier = Modifier.testTag("top_defect_journal_button")
+                        ) {
+                            if (openDefectsCount > 0) {
+                                BadgedBox(
+                                    badge = { Badge { Text(openDefectsCount.toString()) } }
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Handyman,
+                                        contentDescription = "Журнал дефектов и ЗИП ($openDefectsCount)",
+                                        tint = Color(0xFFEA580C)
+                                    )
+                                }
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Default.Handyman,
+                                    contentDescription = "Журнал дефектов и ЗИП"
+                                )
+                            }
+                        }
+
                         Box {
                             IconButton(
                                 onClick = { showTopOverflowMenu = true },
@@ -502,6 +533,15 @@ fun MainFeatureScreen(
                                 expanded = showTopOverflowMenu,
                                 onDismissRequest = { showTopOverflowMenu = false }
                             ) {
+                                DropdownMenuItem(
+                                    text = { Text("Журнал дефектов и ЗИП") },
+                                    leadingIcon = { Icon(Icons.Default.Handyman, contentDescription = null) },
+                                    onClick = {
+                                        showTopOverflowMenu = false
+                                        showDefectJournalDialog = true
+                                    },
+                                    modifier = Modifier.testTag("menu_defect_journal")
+                                )
                                 DropdownMenuItem(
                                     text = { Text("Оформление (Темы)") },
                                     leadingIcon = { Icon(Icons.Default.Palette, contentDescription = null) },
@@ -1000,6 +1040,8 @@ fun MainFeatureScreen(
                                                 onActivatePrestige = viewModel::activateRpgPrestige,
                                                 onSetLeaderboardPrivacy = viewModel::setRpgLeaderboardPrivacy,
                                                 onAdjustEmployeeRpg = viewModel::adjustEmployeeRpgManually,
+                                                onAdminCreateCustomQuest = viewModel::createOrUpdateCustomQuestByAdmin,
+                                                onAdminDeleteCustomQuest = viewModel::deleteCustomQuestByAdmin,
                                                 onTaskClick = { selectedTaskId = it.id },
                                                 onExportStats = { fmt ->
                                                     val statTpl = ReportTemplateDocument(
@@ -1045,7 +1087,9 @@ fun MainFeatureScreen(
                                 onContributeSiteTotem = viewModel::contributeSiteTotem,
                                 onOpenMysteryBox = viewModel::openMysteryBox,
                                 onAdminUpdateShopPrice = viewModel::updateShopPriceByAdmin,
-                                onAdminResetShopPrices = viewModel::resetShopPricesByAdmin
+                                onAdminResetShopPrices = viewModel::resetShopPricesByAdmin,
+                                onAdminCreateCustomQuest = viewModel::createOrUpdateCustomQuestByAdmin,
+                                onAdminDeleteCustomQuest = viewModel::deleteCustomQuestByAdmin
                             )
                         }
                         MainNavDestination.ADMIN -> {
@@ -1161,7 +1205,56 @@ fun MainFeatureScreen(
             isHydratingCloudPhotos = task.id in hydratingPhotoTaskIds,
             hasCloudPhotoSyncError = task.id in failedPhotoSyncTaskIds,
             onRetryCloudSync = { viewModel.retryOrHydrateTaskPhotos(task.id) },
-            onRequestCloudPhotosHydration = { viewModel.hydrateTaskPhotosFromCloud(task) }
+            onRequestCloudPhotosHydration = { viewModel.hydrateTaskPhotosFromCloud(task) },
+            onUpdatePhotoStage = { photoId, stage -> viewModel.updateTaskPhotoStageTag(task, photoId, stage) },
+            onReportEquipmentDefect = { node, srv, title, desc, zip, prio, toTomorrow ->
+                viewModel.addEquipmentDefect(
+                    equipmentNode = node,
+                    serviceTag = srv,
+                    title = title,
+                    description = desc,
+                    requiredZip = zip,
+                    priority = prio,
+                    sourceTask = task,
+                    convertToTomorrowTaskImmediately = toTomorrow
+                )
+            }
+        )
+    }
+
+    if (showDefectJournalDialog) {
+        com.example.ui.components.EquipmentDefectJournalDialog(
+            defects = defectJournal,
+            currentUser = activeEmployee,
+            employees = availableEmployees,
+            onCreateDefectClick = { showQuickAddDefectDialog = true },
+            onConvertDefectToTomorrowTask = { defect, assignee ->
+                viewModel.convertDefectToTomorrowTask(defect, assignee)
+            },
+            onMarkDefectResolved = viewModel::markEquipmentDefectResolved,
+            onDeleteDefect = viewModel::deleteEquipmentDefect,
+            onDismiss = { showDefectJournalDialog = false }
+        )
+    }
+
+    if (showQuickAddDefectDialog) {
+        com.example.ui.components.QuickReportDefectDialog(
+            currentUser = activeEmployee,
+            sourceTask = null,
+            onDismiss = { showQuickAddDefectDialog = false },
+            onSaveDefect = { node, srv, title, desc, zip, prio, toTomorrow ->
+                viewModel.addEquipmentDefect(
+                    equipmentNode = node,
+                    serviceTag = srv,
+                    title = title,
+                    description = desc,
+                    requiredZip = zip,
+                    priority = prio,
+                    sourceTask = null,
+                    convertToTomorrowTaskImmediately = toTomorrow
+                )
+                showQuickAddDefectDialog = false
+            }
         )
     }
 

@@ -517,6 +517,25 @@ data class SubtaskItem(
     }
 }
 
+enum class PhotoReportStage(
+    val code: String,
+    val titleRu: String,
+    val badgeRu: String,
+    val prefixTag: String
+) {
+    GENERAL("GENERAL", "Обычное фото", "ФОТО", ""),
+    BEFORE("BEFORE", "До начала работ", "ДО", "[ДО]"),
+    AFTER("AFTER", "После выполнения", "ПОСЛЕ", "[ПОСЛЕ]");
+
+    val shortBadgeRu: String
+        get() = badgeRu
+
+    companion object {
+        fun fromCode(code: String): PhotoReportStage =
+            entries.firstOrNull { it.code.equals(code, ignoreCase = true) } ?: GENERAL
+    }
+}
+
 data class PhotoReportItem(
     val id: String,
     val uriString: String,
@@ -526,6 +545,43 @@ data class PhotoReportItem(
     val gpsCoords: String,
     val comment: String
 ) {
+    val detectedStage: PhotoReportStage
+        get() {
+            val clean = comment.trim()
+            return when {
+                clean.startsWith("[ДО]", ignoreCase = true) ||
+                    clean.startsWith("ДО:", ignoreCase = true) ||
+                    clean.contains("до работ", ignoreCase = true) ||
+                    clean.contains("до начала", ignoreCase = true) -> PhotoReportStage.BEFORE
+                clean.startsWith("[ПОСЛЕ]", ignoreCase = true) ||
+                    clean.startsWith("ПОСЛЕ:", ignoreCase = true) ||
+                    clean.contains("после работ", ignoreCase = true) ||
+                    clean.contains("после выполнения", ignoreCase = true) -> PhotoReportStage.AFTER
+                else -> PhotoReportStage.GENERAL
+            }
+        }
+
+    val cleanCommentWithoutStagePrefix: String
+        get() = comment.trim()
+            .removePrefix("[ДО]")
+            .removePrefix("[до]")
+            .removePrefix("[ПОСЛЕ]")
+            .removePrefix("[после]")
+            .removePrefix("ДО:")
+            .removePrefix("ПОСЛЕ:")
+            .trim()
+            .ifBlank { comment.trim() }
+
+    fun withStageTag(stage: PhotoReportStage): PhotoReportItem {
+        val baseText = cleanCommentWithoutStagePrefix
+        val nextComment = when (stage) {
+            PhotoReportStage.GENERAL -> baseText
+            PhotoReportStage.BEFORE -> if (baseText.isNotBlank()) "[ДО] $baseText" else "[ДО] Состояние до начала работ"
+            PhotoReportStage.AFTER -> if (baseText.isNotBlank()) "[ПОСЛЕ] $baseText" else "[ПОСЛЕ] Результат выполнения работ"
+        }
+        return copy(comment = nextComment)
+    }
+
     fun encode(): String = listOf(
         id,
         uriString.replace("|", ""),
@@ -537,6 +593,32 @@ data class PhotoReportItem(
     ).joinToString("|")
 
     companion object {
+        fun formatCommentWithStage(
+            rawComment: String,
+            stage: PhotoReportStage,
+            defaultIndex: Int = 1,
+            fallbackIndex: Int = defaultIndex
+        ): String {
+            val clean = rawComment.trim()
+                .removePrefix("[ДО]")
+                .removePrefix("[ПОСЛЕ]")
+                .trim()
+            return when (stage) {
+                PhotoReportStage.GENERAL -> clean.ifBlank { "Фотофиксация #$fallbackIndex" }
+                PhotoReportStage.BEFORE -> if (clean.isNotBlank()) "[ДО] $clean" else "[ДО] До начала работ #$fallbackIndex"
+                PhotoReportStage.AFTER -> if (clean.isNotBlank()) "[ПОСЛЕ] $clean" else "[ПОСЛЕ] После выполнения #$fallbackIndex"
+            }
+        }
+
+        fun resolveDefaultComparisonPair(photos: List<PhotoReportItem>): Pair<PhotoReportItem, PhotoReportItem>? {
+            if (photos.size < 2) return null
+            val beforeCandidate = photos.firstOrNull { it.detectedStage == PhotoReportStage.BEFORE } ?: photos.first()
+            val afterCandidate = photos.lastOrNull {
+                it.id != beforeCandidate.id && it.detectedStage == PhotoReportStage.AFTER
+            } ?: photos.lastOrNull { it.id != beforeCandidate.id } ?: photos.last()
+            return beforeCandidate to afterCandidate
+        }
+
         fun decode(raw: String): PhotoReportItem {
             val parts = raw.split("|", limit = 7)
             return if (parts.size == 7) {
@@ -1823,3 +1905,98 @@ data class SiteMemberDocument(
         }
     }
 }
+
+enum class EquipmentDefectStatus(val code: String, val titleRu: String, val shortRu: String) {
+    OPEN("OPEN", "Открыт (требует ЗИП / устранения)", "Открыт"),
+    IN_PLAN("IN_PLAN", "Включён в план работ", "В плане"),
+    RESOLVED("RESOLVED", "Устранён и закрыт", "Устранён");
+
+    companion object {
+        fun fromCode(code: String): EquipmentDefectStatus =
+            entries.firstOrNull { it.code.equals(code, ignoreCase = true) } ?: OPEN
+    }
+}
+
+data class EquipmentDefectEntry(
+    val id: String,
+    val equipmentNode: String,
+    val serviceTag: String = "УЭСАиТМ",
+    val serviceSubdivision: String = serviceTag,
+    val siteName: String = "ЛПДС \"Быково\"",
+    val title: String,
+    val description: String = "",
+    val requiredZip: String = "",
+    val priority: String = TaskPriority.HIGH.code,
+    val status: EquipmentDefectStatus = EquipmentDefectStatus.OPEN,
+    val photoUri: String = "",
+    val reportedById: String = "",
+    val reportedByName: String = "",
+    val reportedEpochDay: Long = 20768L,
+    val createdEpochDay: Long = reportedEpochDay,
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val createdAtText: String = "",
+    val linkedPlanTaskId: String = "",
+    val sourceTaskId: String = "",
+    val sourceTaskTitle: String = ""
+) {
+    val priorityEnum: TaskPriority
+        get() = TaskPriority.fromCode(priority)
+
+    fun toScheduledTaskDraft(
+        targetEpochDay: Long,
+        assignee: CorporateEmployee,
+        siteName: String = assignee.siteName
+    ): TaskDraft = toScheduledTaskDraft(
+        targetEpochDay = targetEpochDay,
+        assigneeId = assignee.id,
+        assigneeIds = listOf(assignee.id),
+        customAssigneeName = "",
+        overrideSiteName = siteName
+    )
+
+    fun toScheduledTaskDraft(
+        targetEpochDay: Long,
+        assigneeId: String,
+        assigneeIds: List<String> = listOf(assigneeId).filter { it.isNotBlank() },
+        customAssigneeName: String = "",
+        overrideSiteName: String = siteName
+    ): TaskDraft {
+        val cleanNode = equipmentNode.trim().ifBlank { "Узел оборудования" }
+        val cleanService = serviceTag.ifBlank { serviceSubdivision.ifBlank { "УЭСАиТМ" } }
+        val cleanZip = requiredZip.trim().ifBlank { "Без спец. ЗИП (штатный инструмент)" }
+        val fullDescription = buildString {
+            if (description.isNotBlank()) {
+                append(description.trim())
+                append("\n")
+            }
+            append("Узел оборудования: $cleanNode ($cleanService)\n")
+            append("Необходимый ЗИП и материалы: $cleanZip")
+        }
+        val checklist = listOf(
+            "Подготовить ЗИП ($cleanZip)|1.0|компл.",
+            "Устранить дефект на узле $cleanNode|1.0|шт",
+            "Контрольная проверка и фотофиксация [ДО] / [ПОСЛЕ]|2.0|шт"
+        )
+        return TaskDraft(
+            title = "Устранение дефекта [$cleanNode]: ${title.trim()}",
+            description = fullDescription,
+            assigneeId = assigneeId,
+            assigneeIds = assigneeIds,
+            customAssigneeName = customAssigneeName,
+            priority = priorityEnum,
+            dueDateEpochDay = targetEpochDay,
+            deadlineTime = "08:00–17:00",
+            requiresPhotoReport = true,
+            minPhotoCount = 2,
+            requiresApproval = true,
+            recurrenceRule = RecurrenceRule.NONE,
+            targetVolume = 1.0,
+            volumeUnit = "компл.",
+            tags = listOf("Дефект", cleanNode, cleanService).distinct(),
+            subtasks = checklist,
+            geoLocation = overrideSiteName.ifBlank { "ЛПДС \"Быково\"" }
+        )
+    }
+}
+
+

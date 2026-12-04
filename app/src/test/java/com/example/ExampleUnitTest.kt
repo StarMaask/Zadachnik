@@ -2776,7 +2776,213 @@ class ExampleUnitTest {
             it.perkType == com.example.domain.rpg.WorkPerkType.VACATION_PRIORITY
         })
     }
+
+    @Test
+    fun `before after photo comparison tags and equipment defect journal 1-click tomorrow task conversion work`() {
+        val beforeComment = com.example.data.model.PhotoReportItem.formatCommentWithStage(
+            rawComment = "Окисленная клемма X4:12",
+            stage = com.example.data.model.PhotoReportStage.BEFORE,
+            fallbackIndex = 1
+        )
+        val afterComment = com.example.data.model.PhotoReportItem.formatCommentWithStage(
+            rawComment = "Переобжатый НШВИ и новая клемма WAGO",
+            stage = com.example.data.model.PhotoReportStage.AFTER,
+            fallbackIndex = 2
+        )
+
+        val photo1 = com.example.data.model.PhotoReportItem(
+            id = "ph_before_1",
+            uriString = "file:///tmp/before.jpg",
+            authorId = "emp_worker_1",
+            authorName = "Морозов А.В.",
+            capturedAtText = "10:15",
+            gpsCoords = "ШУ-3",
+            comment = beforeComment
+        )
+        val photo2 = com.example.data.model.PhotoReportItem(
+            id = "ph_after_2",
+            uriString = "file:///tmp/after.jpg",
+            authorId = "emp_worker_1",
+            authorName = "Морозов А.В.",
+            capturedAtText = "14:40",
+            gpsCoords = "ШУ-3",
+            comment = afterComment
+        )
+
+        assertEquals(com.example.data.model.PhotoReportStage.BEFORE, photo1.detectedStage)
+        assertEquals(com.example.data.model.PhotoReportStage.AFTER, photo2.detectedStage)
+        assertEquals("Окисленная клемма X4:12", photo1.cleanCommentWithoutStagePrefix)
+
+        val pair = com.example.data.model.PhotoReportItem.resolveDefaultComparisonPair(listOf(photo1, photo2))
+        assertNotNull(pair)
+        assertEquals("ph_before_1", pair!!.first.id)
+        assertEquals("ph_after_2", pair.second.id)
+
+        // Equipment Defect & ZIP Journal and 1-click tomorrow task conversion
+        val worker = CorporateSeedData.findEmployee("emp_worker_1")
+        val defect = com.example.data.model.EquipmentDefectEntry(
+            id = "def_test_1",
+            equipmentNode = "ШУ-3 • Клеммник X4",
+            serviceTag = "УЭСАиТМ",
+            title = "Нагрев клеммы X4:12",
+            description = "Требуется замена клеммы и переобжим проводника",
+            requiredZip = "Клемма WAGO 2.5 мм² — 2 шт., НШВИ 1.5 — 4 шт.",
+            priority = TaskPriority.HIGH.code,
+            status = com.example.data.model.EquipmentDefectStatus.OPEN,
+            reportedById = worker.id,
+            reportedByName = worker.shortName,
+            reportedEpochDay = CorporateSeedData.BASE_EPOCH_DAY
+        )
+
+        val seedDefects = com.example.data.local.LocalWorkspaceStore.buildDefaultSeedDefects()
+        assertTrue(seedDefects.isNotEmpty())
+        assertEquals("ШУ-3 • Клеммник X4", defect.equipmentNode)
+        assertEquals(TaskPriority.HIGH, defect.priorityEnum)
+
+        val tomorrowDay = CorporateSeedData.BASE_EPOCH_DAY + 1L
+        val draft = defect.toScheduledTaskDraft(
+            targetEpochDay = tomorrowDay,
+            assignee = worker,
+            siteName = worker.siteName
+        )
+        assertEquals(tomorrowDay, draft.dueDateEpochDay)
+        assertTrue(draft.title.contains("ШУ-3 • Клеммник X4"))
+        assertTrue(draft.description.contains("Клемма WAGO 2.5 мм²"))
+        assertTrue(draft.subtasks.any { it.contains("Подготовить ЗИП") })
+    }
+
+    @Test
+    fun `personal rpg id card builder custom quest constructor and site bottlenecks analytics work`() {
+        val admin = CorporateSeedData.employees.first { it.role.isAdmin || it.role == CorporateRole.HEAD }
+        val worker = CorporateSeedData.findEmployee("emp_worker_1")
+        val today = CorporateSeedData.BASE_EPOCH_DAY
+
+        var state = RpgWorkspaceState(
+            profiles = mapOf(
+                worker.id to EmployeeRpgProfile(employeeId = worker.id, totalXp = 320, avatarCoins = 200)
+            )
+        )
+
+        // 1. Personal RPG ID Card data generation
+        val cardData = RpgProgressionEngine.buildPersonalRpgIdCardData(
+            employee = worker,
+            state = state,
+            organizationName = CorporateSeedData.DEFAULT_ORG_NAME
+        )
+        assertEquals(worker.id, cardData.employeeId)
+        assertTrue(cardData.certificateCode.startsWith("ЛПДС-"))
+        assertTrue(cardData.level >= 1)
+        assertTrue(cardData.topSkills.isNotEmpty())
+
+        // 2. Admin Quest Constructor creates custom quest with crystal reward and merges cleanly across workspace states
+        val (stateWithQuest, createMsg) = RpgProgressionEngine.createOrUpdateCustomQuestByAdmin(
+            state = state,
+            actor = admin,
+            questId = "q_custom_shu_revision",
+            titleRu = "Закрыть 2 задачи по ревизии ШУ с фотоотчётом",
+            descriptionRu = "Ревизия шкафов управления с обязательным приложением фото ДО/ПОСЛЕ",
+            cadence = com.example.domain.rpg.QuestCadence.WEEKLY,
+            metricType = com.example.domain.rpg.QuestMetricType.PHOTO_VERIFIED_TASKS,
+            targetCount = 2,
+            xpReward = 100,
+            coinsReward = 150,
+            reputationReward = 3
+        )
+        state = stateWithQuest
+        assertTrue(createMsg.contains("сохранён"))
+        assertEquals(1, state.config.customQuests.size)
+
+        val mergedRpg = com.example.data.local.LocalWorkspaceStore.mergeRpgWorkspaceStates(
+            local = state,
+            remote = RpgWorkspaceState()
+        )
+        assertEquals(1, mergedRpg.config.customQuests.size)
+        assertEquals(150, mergedRpg.config.customQuests.first().coinsReward)
+
+        // Completing 2 photo-verified tasks triggers the custom quest and awards +150 crystals and +100 XP
+        val coinsBefore = state.profileForEmployee(worker).avatarCoins
+        for (i in 1..2) {
+            val photoTask = TaskDocument(
+                id = "t_custom_q_$i",
+                userId = "u1",
+                title = "Ревизия ШУ-$i",
+                assigneeId = worker.id,
+                assigneeName = worker.shortName,
+                dueDateEpochDay = today,
+                status = TaskStatus.APPROVED.code,
+                priority = TaskPriority.HIGH.code,
+                requiresPhotoReport = true,
+                photoItems = listOf("ph_$i|file:///tmp/p$i.jpg|${worker.id}|${worker.shortName}|12:00|ШУ-$i|[ПОСЛЕ] Готово")
+            )
+            state = RpgProgressionEngine.recordTaskCompletionOrApproval(
+                state = state,
+                task = photoTask,
+                assignees = listOf(worker),
+                supervisor = admin,
+                currentEpochDay = today,
+                isApprovalStep = true
+            ).state
+        }
+        val workerProfAfter = state.profileForEmployee(worker)
+        assertTrue(workerProfAfter.questProgress.any { q -> q.questId == "q_custom_shu_revision" && q.rewarded })
+        assertTrue(workerProfAfter.avatarCoins >= coinsBefore + 150)
+
+        // 3. Site Bottlenecks Analytics Dashboard identifies carryovers, photo rejections, and ITR review queue
+        val bottleneckTasks = listOf(
+            TaskDocument(
+                id = "tb_carry_1",
+                userId = "u1",
+                title = "Ревизия ШУ-3 и клеммников",
+                assigneeId = worker.id,
+                assigneeName = worker.shortName,
+                groupName = worker.groupName,
+                dueDateEpochDay = today,
+                carryoverCount = 2,
+                originalDueDateEpochDay = today - 2L,
+                status = TaskStatus.IN_PROGRESS.code,
+                tags = listOf("Шкафы САиТМ")
+            ),
+            TaskDocument(
+                id = "tb_rej_2",
+                userId = "u1",
+                title = "Калибровка датчика Метран-150",
+                assigneeId = worker.id,
+                assigneeName = worker.shortName,
+                groupName = worker.groupName,
+                dueDateEpochDay = today,
+                status = TaskStatus.REJECTED.code,
+                rejectionReason = "Не видна пломба и маркировка кабельного ввода на фото",
+                tags = listOf("КИПиА и датчики")
+            ),
+            TaskDocument(
+                id = "tb_rev_3",
+                userId = "u1",
+                title = "Проверка цепей АВР",
+                assigneeId = worker.id,
+                assigneeName = worker.shortName,
+                groupName = worker.groupName,
+                dueDateEpochDay = today - 2L,
+                status = TaskStatus.ON_REVIEW.code,
+                priority = TaskPriority.CRITICAL.code
+            )
+        )
+
+        val report = RpgProgressionEngine.analyzeSiteBottlenecks(
+            tasks = bottleneckTasks,
+            employees = CorporateSeedData.employees,
+            state = state,
+            currentEpochDay = today
+        )
+        assertEquals(3, report.totalAnalyzedTasks)
+        assertEquals(1, report.totalCarryoverTasks)
+        assertEquals(2, report.totalCarryoverShifts)
+        assertEquals(1, report.totalRejectedTasks)
+        assertEquals(1, report.totalOnReviewTasks)
+        assertEquals(1, report.staleOnReviewTasksCount)
+        assertTrue(report.recommendations.isNotEmpty())
+    }
 }
+
 
 
 

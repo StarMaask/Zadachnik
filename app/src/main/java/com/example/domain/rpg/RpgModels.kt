@@ -377,7 +377,8 @@ data class InventoryItem(
     val category: InventoryItemCategory,
     val rarity: AchievementRarity,
     val accentHexLong: Long,
-    val priceCoins: Int = 0
+    val priceCoins: Int = 0,
+    val minLevel: Int = 1
 )
 
 data class UserInventory(
@@ -397,7 +398,8 @@ enum class ShopConsumableType(
     val emoji: String,
     val priceCoins: Int,
     val rarity: AchievementRarity,
-    val accentHex: Long
+    val accentHex: Long,
+    val minLevel: Int = 1
 ) {
     XP_BOOSTER_SHIFT(
         code = "XP_BOOSTER_SHIFT",
@@ -406,7 +408,8 @@ enum class ShopConsumableType(
         emoji = "⚡",
         priceCoins = 80,
         rarity = AchievementRarity.RARE,
-        accentHex = 0xFF2563EB
+        accentHex = 0xFF2563EB,
+        minLevel = 2
     ),
     STREAK_SHIELD(
         code = "STREAK_SHIELD",
@@ -415,7 +418,8 @@ enum class ShopConsumableType(
         emoji = "🛡️",
         priceCoins = 90,
         rarity = AchievementRarity.RARE,
-        accentHex = 0xFFD97706
+        accentHex = 0xFFD97706,
+        minLevel = 2
     ),
     REPUTATION_AMNESTY(
         code = "REPUTATION_AMNESTY",
@@ -424,7 +428,8 @@ enum class ShopConsumableType(
         emoji = "📜",
         priceCoins = 120,
         rarity = AchievementRarity.EPIC,
-        accentHex = 0xFF10B981
+        accentHex = 0xFF10B981,
+        minLevel = 4
     ),
     FREE_SKILL_RESET(
         code = "FREE_SKILL_RESET",
@@ -433,7 +438,8 @@ enum class ShopConsumableType(
         emoji = "🔄",
         priceCoins = 150,
         rarity = AchievementRarity.EPIC,
-        accentHex = 0xFF0284C7
+        accentHex = 0xFF0284C7,
+        minLevel = 5
     ),
     EXTRA_SKILL_POINT(
         code = "EXTRA_SKILL_POINT",
@@ -442,7 +448,8 @@ enum class ShopConsumableType(
         emoji = "🧠",
         priceCoins = 250,
         rarity = AchievementRarity.LEGENDARY,
-        accentHex = 0xFF7C3AED
+        accentHex = 0xFF7C3AED,
+        minLevel = 3
     );
 
     companion object {
@@ -458,7 +465,8 @@ enum class WorkPerkType(
     val emoji: String,
     val priceCoins: Int,
     val rarity: AchievementRarity,
-    val accentHex: Long
+    val accentHex: Long,
+    val minLevel: Int = 1
 ) {
     ROUTE_CHOICE(
         code = "ROUTE_CHOICE",
@@ -467,7 +475,8 @@ enum class WorkPerkType(
         emoji = "🧭",
         priceCoins = 300,
         rarity = AchievementRarity.RARE,
-        accentHex = 0xFF0284C7
+        accentHex = 0xFF0284C7,
+        minLevel = 3
     ),
     LUNCH_BONUS(
         code = "LUNCH_BONUS",
@@ -476,7 +485,8 @@ enum class WorkPerkType(
         emoji = "☕",
         priceCoins = 450,
         rarity = AchievementRarity.EPIC,
-        accentHex = 0xFFD97706
+        accentHex = 0xFFD97706,
+        minLevel = 5
     ),
     PREMIUM_TOOL_SIZ(
         code = "PREMIUM_TOOL_SIZ",
@@ -485,7 +495,8 @@ enum class WorkPerkType(
         emoji = "🧰",
         priceCoins = 800,
         rarity = AchievementRarity.EPIC,
-        accentHex = 0xFF2563EB
+        accentHex = 0xFF2563EB,
+        minLevel = 7
     ),
     VACATION_PRIORITY(
         code = "VACATION_PRIORITY",
@@ -494,7 +505,8 @@ enum class WorkPerkType(
         emoji = "🏖️",
         priceCoins = 1000,
         rarity = AchievementRarity.LEGENDARY,
-        accentHex = 0xFF7C3AED
+        accentHex = 0xFF7C3AED,
+        minLevel = 10
     );
 
     val subtitleRu: String
@@ -648,7 +660,8 @@ data class WorkAvatarPreset(
     val serviceTag: String,
     val visualStyle: AvatarVisualStyle = AvatarVisualStyle.ANIME_MAGE,
     val rarity: AchievementRarity = AchievementRarity.COMMON,
-    val priceCoins: Int = 0
+    val priceCoins: Int = 0,
+    val minLevel: Int = 1
 )
 
 data class EmployeeRpgProfile(

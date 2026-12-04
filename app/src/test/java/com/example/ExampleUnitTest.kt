@@ -2689,6 +2689,92 @@ class ExampleUnitTest {
         assertEquals(80, resetState.config.priceForConsumable(com.example.domain.rpg.ShopConsumableType.XP_BOOSTER_SHIFT))
         assertEquals(100, resetState.config.mysteryBoxPriceCoins)
         assertEquals(50, resetState.config.peerGiftPriceCoins)
+
+        // 10. Verify level-gated access to avatars, inventory statuses/frames/titles, boosters, and work perks
+        val roadmapAtLevel3 = RpgProgressionEngine.buildLevelUnlockRoadmap(
+            currentTotalXp = resetState.profileForEmployee(workerSameSite).totalXp,
+            config = resetState.config
+        )
+        assertTrue(roadmapAtLevel3.size >= 8)
+        assertTrue(roadmapAtLevel3.first { it.level == 3 }.isReached)
+        assertFalse(roadmapAtLevel3.first { it.level == 10 }.isReached)
+
+        // Even with 5000 crystals, Level 3 worker cannot buy Level 10 avatar, Level 8 frame, Level 4 consumable, or Level 10 perk
+        val richLowLevelProfile = resetState.profileForEmployee(workerSameSite).copy(
+            totalXp = level3MinXp,
+            avatarCoins = 5000
+        )
+        val richLowLevelState = resetState.copy(
+            profiles = resetState.profiles + (workerSameSite.id to richLowLevelProfile)
+        )
+
+        val lockedHighLevelAvatarAttempt = RpgProgressionEngine.purchaseOrSelectAvatar(
+            state = richLowLevelState,
+            employee = workerSameSite,
+            avatarPresetId = "av_megger_lord" // minLevel = 10
+        )
+        assertTrue(lockedHighLevelAvatarAttempt.isFailure)
+        assertTrue(lockedHighLevelAvatarAttempt.exceptionOrNull()?.message?.contains("10-го уровня") == true)
+
+        val lockedHighLevelItemAttempt = RpgProgressionEngine.purchaseOrEquipInventoryItem(
+            state = richLowLevelState,
+            employee = workerSameSite,
+            itemId = "item_frame_scada_plasma" // minLevel = 8
+        )
+        assertTrue(lockedHighLevelItemAttempt.isFailure)
+        assertTrue(lockedHighLevelItemAttempt.exceptionOrNull()?.message?.contains("8-го уровня") == true)
+
+        val lockedHighLevelConsumableAttempt = RpgProgressionEngine.purchaseShopConsumable(
+            state = richLowLevelState,
+            employee = workerSameSite,
+            consumable = com.example.domain.rpg.ShopConsumableType.REPUTATION_AMNESTY // minLevel = 4
+        )
+        assertTrue(lockedHighLevelConsumableAttempt.isFailure)
+        assertTrue(lockedHighLevelConsumableAttempt.exceptionOrNull()?.message?.contains("4-го уровня") == true)
+
+        val lockedHighLevelPerkAttempt = RpgProgressionEngine.redeemWorkPerk(
+            state = richLowLevelState,
+            employee = workerSameSite,
+            perk = com.example.domain.rpg.WorkPerkType.VACATION_PRIORITY // minLevel = 10
+        )
+        assertTrue(lockedHighLevelPerkAttempt.isFailure)
+        assertTrue(lockedHighLevelPerkAttempt.exceptionOrNull()?.message?.contains("10-го уровня") == true)
+
+        // Upon earning XP to reach Level 10, all Level <= 10 items become unlocked for purchase
+        val level10Xp = resetState.config.xpRequiredForLevel(10)
+        val level10Profile = richLowLevelProfile.copy(totalXp = level10Xp)
+        var level10State = richLowLevelState.copy(
+            profiles = richLowLevelState.profiles + (workerSameSite.id to level10Profile)
+        )
+
+        level10State = RpgProgressionEngine.purchaseOrSelectAvatar(
+            state = level10State,
+            employee = workerSameSite,
+            avatarPresetId = "av_megger_lord"
+        ).getOrThrow().first
+        assertEquals("av_megger_lord", level10State.profileForEmployee(workerSameSite).avatarPresetId)
+
+        level10State = RpgProgressionEngine.purchaseOrEquipInventoryItem(
+            state = level10State,
+            employee = workerSameSite,
+            itemId = "item_frame_scada_plasma"
+        ).getOrThrow().first
+        assertEquals("item_frame_scada_plasma", level10State.profileForEmployee(workerSameSite).inventory.equippedFrameId)
+
+        level10State = RpgProgressionEngine.purchaseShopConsumable(
+            state = level10State,
+            employee = workerSameSite,
+            consumable = com.example.domain.rpg.ShopConsumableType.REPUTATION_AMNESTY
+        ).getOrThrow().first
+
+        level10State = RpgProgressionEngine.redeemWorkPerk(
+            state = level10State,
+            employee = workerSameSite,
+            perk = com.example.domain.rpg.WorkPerkType.VACATION_PRIORITY
+        ).getOrThrow().first
+        assertTrue(level10State.profileForEmployee(workerSameSite).perkRedemptions.any {
+            it.perkType == com.example.domain.rpg.WorkPerkType.VACATION_PRIORITY
+        })
     }
 }
 

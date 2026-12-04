@@ -2154,6 +2154,7 @@ fun WorkAvatarPickerDialog(
                                 val effectivePrice = rpgState.config.priceForAvatar(preset)
                                 val isSelected = profile.customAvatarUri.isBlank() && currentPreset.id == preset.id
                                 val isUnlocked = RpgProgressionEngine.isAvatarUnlocked(employee, profile, preset.id, rpgState.config)
+                                val isLevelMet = userLevel >= preset.minLevel
                                 val canAfford = profile.avatarCoins >= effectivePrice
                                 val rarityColor = Color(preset.rarity.hexColor)
 
@@ -2176,14 +2177,27 @@ fun WorkAvatarPickerDialog(
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(14.dp))
                                         .clickable {
-                                            if (isUnlocked || canAfford) {
-                                                feedbackNotice = null
-                                                onSelectAvatar(preset.id, "")
-                                                onDismiss()
-                                            } else {
-                                                val deficit = (effectivePrice - profile.avatarCoins).coerceAtLeast(1)
-                                                feedbackNotice =
-                                                    "Не хватает $deficit 💎 для покупки «${preset.titleRu}» (цена: $effectivePrice 💎). Выполняйте задания для дропа валюты!"
+                                            when {
+                                                isUnlocked -> {
+                                                    feedbackNotice = null
+                                                    onSelectAvatar(preset.id, "")
+                                                    onDismiss()
+                                                }
+                                                !isLevelMet -> {
+                                                    val neededXp = (rpgState.config.xpRequiredForLevel(preset.minLevel) - profile.totalXp).coerceAtLeast(1)
+                                                    feedbackNotice =
+                                                        "🔒 Образ «${preset.titleRu}» открывается с ${preset.minLevel}-го уровня (ваш уровень: $userLevel, нужно ещё $neededXp XP). Выполняйте рабочие задачи для повышения уровня!"
+                                                }
+                                                canAfford -> {
+                                                    feedbackNotice = null
+                                                    onSelectAvatar(preset.id, "")
+                                                    onDismiss()
+                                                }
+                                                else -> {
+                                                    val deficit = (effectivePrice - profile.avatarCoins).coerceAtLeast(1)
+                                                    feedbackNotice =
+                                                        "Не хватает $deficit 💎 для покупки «${preset.titleRu}» (цена: $effectivePrice 💎). Выполняйте задания для дропа валюты!"
+                                                }
                                             }
                                         }
                                         .testTag("avatar_preset_item_${preset.id}")
@@ -2212,20 +2226,51 @@ fun WorkAvatarPickerDialog(
                                             modifier = Modifier.weight(1f),
                                             verticalArrangement = Arrangement.spacedBy(4.dp)
                                         ) {
-                                            Surface(
-                                                shape = RoundedCornerShape(6.dp),
-                                                color = rarityColor.copy(alpha = 0.14f)
+                                            Row(
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                verticalAlignment = Alignment.CenterVertically
                                             ) {
-                                                Text(
-                                                    text = "${preset.rarity.titleRu} • ${preset.visualStyle.badgeRu}",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = rarityColor,
-                                                    maxLines = 1,
-                                                    softWrap = false,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                                                )
+                                                Surface(
+                                                    shape = RoundedCornerShape(6.dp),
+                                                    color = rarityColor.copy(alpha = 0.14f)
+                                                ) {
+                                                    Text(
+                                                        text = "${preset.rarity.titleRu} • ${preset.visualStyle.badgeRu}",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = rarityColor,
+                                                        maxLines = 1,
+                                                        softWrap = false,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                                    )
+                                                }
+                                                Surface(
+                                                    shape = RoundedCornerShape(6.dp),
+                                                    color = if (isUnlocked || isLevelMet) {
+                                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                                                    } else {
+                                                        Color(0xFFDC2626).copy(alpha = 0.14f)
+                                                    }
+                                                ) {
+                                                    Text(
+                                                        text = if (isUnlocked || isLevelMet) {
+                                                            "Ур. ${preset.minLevel}+"
+                                                        } else {
+                                                            "🔒 С ${preset.minLevel} ур."
+                                                        },
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = if (isUnlocked || isLevelMet) {
+                                                            MaterialTheme.colorScheme.primary
+                                                        } else {
+                                                            Color(0xFFDC2626)
+                                                        },
+                                                        maxLines = 1,
+                                                        softWrap = false,
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                    )
+                                                }
                                             }
                                             Text(
                                                 text = preset.titleRu,
@@ -2281,6 +2326,35 @@ fun WorkAvatarPickerDialog(
                                                             softWrap = false,
                                                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                                                         )
+                                                    }
+                                                }
+
+                                                !isLevelMet -> {
+                                                    Surface(
+                                                        shape = RoundedCornerShape(10.dp),
+                                                        color = MaterialTheme.colorScheme.surfaceVariant,
+                                                        border = BorderStroke(1.dp, Color(0xFFDC2626).copy(alpha = 0.45f))
+                                                    ) {
+                                                        Column(
+                                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                                            horizontalAlignment = Alignment.CenterHorizontally
+                                                        ) {
+                                                            Text(
+                                                                text = "🔒 С ${preset.minLevel} ур.",
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                fontWeight = FontWeight.ExtraBold,
+                                                                maxLines = 1,
+                                                                softWrap = false,
+                                                                color = Color(0xFFDC2626)
+                                                            )
+                                                            Text(
+                                                                text = "💎 $effectivePrice",
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                maxLines = 1,
+                                                                softWrap = false,
+                                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                            )
+                                                        }
                                                     }
                                                 }
 
@@ -2383,7 +2457,7 @@ fun WorkAvatarPickerDialog(
                                                     fontWeight = FontWeight.ExtraBold
                                                 )
                                                 Text(
-                                                    text = "Гарантированный приз: редкий/легендарный 3D-аватар, 3D-рамка или титул, +1 SP, комплект бустеров ×1.5 XP или джекпот 180 💎!",
+                                                    text = "Гарантированный приз по вашему уровню ($userLevel ур.): 3D-аватар, 3D-рамка или титул, +1 SP, комплект бустеров ×1.5 XP или джекпот 180 💎!",
                                                     style = MaterialTheme.typography.bodySmall,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                                 )
@@ -2438,6 +2512,7 @@ fun WorkAvatarPickerDialog(
 
                             items(ShopConsumableType.entries, key = { it.code }) { cons ->
                                 val effectivePrice = rpgState.config.priceForConsumable(cons)
+                                val isLevelMet = userLevel >= cons.minLevel
                                 val canAfford = profile.avatarCoins >= effectivePrice
                                 val currentCountLabel = when (cons) {
                                     ShopConsumableType.XP_BOOSTER_SHIFT -> "Активно зарядов: ${profile.inventory.xpBoosterCharges}"
@@ -2449,7 +2524,11 @@ fun WorkAvatarPickerDialog(
                                 Surface(
                                     shape = RoundedCornerShape(14.dp),
                                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (isLevelMet) MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+                                        else Color(0xFFDC2626).copy(alpha = 0.4f)
+                                    ),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Row(
@@ -2462,21 +2541,50 @@ fun WorkAvatarPickerDialog(
                                             modifier = Modifier.weight(1f),
                                             verticalArrangement = Arrangement.spacedBy(3.dp)
                                         ) {
-                                            Text(
-                                                text = cons.titleRu,
-                                                style = MaterialTheme.typography.titleSmall,
-                                                fontWeight = FontWeight.Bold
-                                            )
+                                            Row(
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = cons.titleRu,
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    modifier = Modifier.weight(1f, fill = false)
+                                                )
+                                                Surface(
+                                                    shape = RoundedCornerShape(6.dp),
+                                                    color = if (isLevelMet) {
+                                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                                                    } else {
+                                                        Color(0xFFDC2626).copy(alpha = 0.14f)
+                                                    }
+                                                ) {
+                                                    Text(
+                                                        text = if (isLevelMet) "Ур. ${cons.minLevel}+" else "🔒 С ${cons.minLevel} ур.",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = if (isLevelMet) MaterialTheme.colorScheme.primary else Color(0xFFDC2626),
+                                                        maxLines = 1,
+                                                        softWrap = false,
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                    )
+                                                }
+                                            }
                                             Text(
                                                 text = cons.subtitleRu,
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                             Text(
-                                                text = currentCountLabel,
+                                                text = if (isLevelMet) {
+                                                    currentCountLabel
+                                                } else {
+                                                    val neededXp = (rpgState.config.xpRequiredForLevel(cons.minLevel) - profile.totalXp).coerceAtLeast(1)
+                                                    "🔒 Откроется на ${cons.minLevel}-м уровне (нужно ещё $neededXp XP)"
+                                                },
                                                 style = MaterialTheme.typography.labelSmall,
                                                 fontWeight = FontWeight.SemiBold,
-                                                color = MaterialTheme.colorScheme.primary
+                                                color = if (isLevelMet) MaterialTheme.colorScheme.primary else Color(0xFFDC2626)
                                             )
                                         }
                                         Column(
@@ -2488,14 +2596,14 @@ fun WorkAvatarPickerDialog(
                                                     onBuyConsumable(cons)
                                                     feedbackNotice = "Приобретено: «${cons.titleRu}» (-$effectivePrice 💎)"
                                                 },
-                                                enabled = canAfford,
+                                                enabled = canAfford && isLevelMet,
                                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                                                 modifier = Modifier
                                                     .heightIn(min = 42.dp)
                                                     .testTag("shop_buy_consumable_${cons.code}")
                                             ) {
                                                 Text(
-                                                    text = "💎 $effectivePrice",
+                                                    text = if (isLevelMet) "💎 $effectivePrice" else "🔒 С ${cons.minLevel} ур.",
                                                     style = MaterialTheme.typography.labelMedium,
                                                     fontWeight = FontWeight.ExtraBold,
                                                     maxLines = 1,
@@ -2617,11 +2725,16 @@ fun WorkAvatarPickerDialog(
 
                             items(WorkPerkType.entries, key = { it.code }) { perk ->
                                 val effectivePrice = rpgState.config.priceForWorkPerk(perk)
+                                val isLevelMet = userLevel >= perk.minLevel
                                 val canAfford = profile.avatarCoins >= effectivePrice
                                 Surface(
                                     shape = RoundedCornerShape(14.dp),
                                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (isLevelMet) MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+                                        else Color(0xFFDC2626).copy(alpha = 0.4f)
+                                    ),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Row(
@@ -2634,16 +2747,49 @@ fun WorkAvatarPickerDialog(
                                             modifier = Modifier.weight(1f),
                                             verticalArrangement = Arrangement.spacedBy(3.dp)
                                         ) {
-                                            Text(
-                                                text = perk.titleRu,
-                                                style = MaterialTheme.typography.titleSmall,
-                                                fontWeight = FontWeight.Bold
-                                            )
+                                            Row(
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = perk.titleRu,
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    modifier = Modifier.weight(1f, fill = false)
+                                                )
+                                                Surface(
+                                                    shape = RoundedCornerShape(6.dp),
+                                                    color = if (isLevelMet) {
+                                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                                                    } else {
+                                                        Color(0xFFDC2626).copy(alpha = 0.14f)
+                                                    }
+                                                ) {
+                                                    Text(
+                                                        text = if (isLevelMet) "Ур. ${perk.minLevel}+" else "🔒 С ${perk.minLevel} ур.",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = if (isLevelMet) MaterialTheme.colorScheme.primary else Color(0xFFDC2626),
+                                                        maxLines = 1,
+                                                        softWrap = false,
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                    )
+                                                }
+                                            }
                                             Text(
                                                 text = perk.subtitleRu,
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
+                                            if (!isLevelMet) {
+                                                val neededXp = (rpgState.config.xpRequiredForLevel(perk.minLevel) - profile.totalXp).coerceAtLeast(1)
+                                                Text(
+                                                    text = "🔒 Доступно с ${perk.minLevel}-го уровня (нужно ещё $neededXp XP)",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = Color(0xFFDC2626)
+                                                )
+                                            }
                                         }
                                         Column(
                                             horizontalAlignment = Alignment.End,
@@ -2654,14 +2800,14 @@ fun WorkAvatarPickerDialog(
                                                     onRequestWorkPerk(perk)
                                                     feedbackNotice = "Заявка на «${perk.titleRu}» оформлена (-$effectivePrice 💎)"
                                                 },
-                                                enabled = canAfford,
+                                                enabled = canAfford && isLevelMet,
                                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                                                 modifier = Modifier
                                                     .heightIn(min = 42.dp)
                                                     .testTag("shop_redeem_perk_${perk.code}")
                                             ) {
                                                 Text(
-                                                    text = "💎 $effectivePrice",
+                                                    text = if (isLevelMet) "💎 $effectivePrice" else "🔒 С ${perk.minLevel} ур.",
                                                     style = MaterialTheme.typography.labelMedium,
                                                     fontWeight = FontWeight.ExtraBold,
                                                     maxLines = 1,
@@ -2960,6 +3106,7 @@ fun WorkAvatarPickerDialog(
                             items(purchasableCatalogItems, key = { "shop_item_${it.id}" }) { item ->
                                 val effectivePrice = rpgState.config.priceForInventoryItem(item)
                                 val owned = item.id in profile.inventory.ownedItemIds
+                                val isLevelMet = userLevel >= item.minLevel
                                 val equipped = when (item.category) {
                                     InventoryItemCategory.BADGE -> profile.inventory.equippedBadgeId == item.id
                                     InventoryItemCategory.AVATAR_FRAME -> profile.inventory.equippedFrameId == item.id
@@ -2974,7 +3121,11 @@ fun WorkAvatarPickerDialog(
                                     color = if (equipped) accent.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
                                     border = BorderStroke(
                                         width = if (equipped) 2.dp else 1.dp,
-                                        color = if (equipped) accent else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                                        color = when {
+                                            equipped -> accent
+                                            !owned && !isLevelMet -> Color(0xFFDC2626).copy(alpha = 0.4f)
+                                            else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                                        }
                                     ),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
@@ -2987,12 +3138,35 @@ fun WorkAvatarPickerDialog(
                                             modifier = Modifier.weight(1f),
                                             verticalArrangement = Arrangement.spacedBy(2.dp)
                                         ) {
-                                            Text(
-                                                text = "${item.category.titleRu} • ${item.rarity.titleRu}",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = accent,
-                                                fontWeight = FontWeight.Bold
-                                            )
+                                            Row(
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = "${item.category.titleRu} • ${item.rarity.titleRu}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = accent,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                                Surface(
+                                                    shape = RoundedCornerShape(6.dp),
+                                                    color = if (owned || isLevelMet) {
+                                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                                                    } else {
+                                                        Color(0xFFDC2626).copy(alpha = 0.14f)
+                                                    }
+                                                ) {
+                                                    Text(
+                                                        text = if (owned || isLevelMet) "Ур. ${item.minLevel}+" else "🔒 С ${item.minLevel} ур.",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = if (owned || isLevelMet) MaterialTheme.colorScheme.primary else Color(0xFFDC2626),
+                                                        maxLines = 1,
+                                                        softWrap = false,
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                    )
+                                                }
+                                            }
                                             Text(
                                                 text = item.nameRu,
                                                 style = MaterialTheme.typography.titleSmall,
@@ -3017,7 +3191,7 @@ fun WorkAvatarPickerDialog(
                                                         "Куплено и надето: «${item.nameRu}» (-$effectivePrice 💎)"
                                                     }
                                                 },
-                                                enabled = owned || canAfford,
+                                                enabled = owned || (isLevelMet && canAfford),
                                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                                                 modifier = Modifier
                                                     .heightIn(min = 40.dp)
@@ -3027,6 +3201,7 @@ fun WorkAvatarPickerDialog(
                                                     text = when {
                                                         equipped -> "Снять"
                                                         owned -> "Надеть"
+                                                        !isLevelMet -> "🔒 С ${item.minLevel} ур."
                                                         else -> "💎 $effectivePrice"
                                                     },
                                                     style = MaterialTheme.typography.labelSmall,
@@ -5526,9 +5701,18 @@ private fun RpgInventoryAndSkillsGridTabContent(
     var selectedService by remember(defaultService) { mutableStateOf(defaultService) }
     var revealedLockedItemIds by remember { mutableStateOf(setOf<String>()) }
     var quickEditInventoryTarget by remember { mutableStateOf<AdminQuickPriceTarget?>(null) }
+    var showLevelRoadmap by remember { mutableStateOf(false) }
 
     val isAdmin = remember(viewer) {
         RpgProgressionEngine.canEditShopPrices(viewer)
+    }
+
+    val levelRoadmap = remember(profile.totalXp, rpgState.config) {
+        RpgProgressionEngine.buildLevelUnlockRoadmap(profile.totalXp, rpgState.config)
+    }
+
+    val nextUnlockTier = remember(levelRoadmap, userLevel) {
+        levelRoadmap.firstOrNull { !it.isReached && it.level > userLevel }
     }
 
     val canResetThisSeason = isSelf &&
@@ -5650,6 +5834,129 @@ private fun RpgInventoryAndSkillsGridTabContent(
             }
         }
 
+        // Дорожная карта открытий по уровням (стимул зарабатывать опыт XP)
+        item(span = { GridItemSpan(2) }) {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .clickable { showLevelRoadmap = !showLevelRoadmap }
+                    .testTag("rpg_level_unlock_roadmap_card")
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = "🎯 Карта открытий по уровням (Ур. $userLevel • ${profile.totalXp} XP)",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = if (nextUnlockTier != null) {
+                                    val needed = (nextUnlockTier.xpRequired - profile.totalXp).coerceAtLeast(1)
+                                    "На ${nextUnlockTier.level}-м уровне (ещё $needed XP): ${nextUnlockTier.unlockDescriptions.take(2).joinToString(", ")}"
+                                } else {
+                                    "Все уровневые ступени инвентаря, аватаров и привилегий открыты!"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)
+                        ) {
+                            Text(
+                                text = if (showLevelRoadmap) "Свернуть ▲" else "Все уровни ▼",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+
+                    AnimatedVisibility(visible = showLevelRoadmap) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            levelRoadmap.forEach { tier ->
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (tier.isReached) {
+                                        Color(0xFF16A34A).copy(alpha = 0.10f)
+                                    } else {
+                                        MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)
+                                    },
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (tier.isReached) Color(0xFF16A34A).copy(alpha = 0.45f)
+                                        else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                                    ),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = if (tier.isReached) {
+                                                    "✅ Уровень ${tier.level} (открыто)"
+                                                } else {
+                                                    "🔒 Уровень ${tier.level} (требуется ${tier.xpRequired} XP)"
+                                                },
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = if (tier.isReached) Color(0xFF15803D) else MaterialTheme.colorScheme.onSurface
+                                            )
+                                            if (!tier.isReached) {
+                                                val diff = (tier.xpRequired - profile.totalXp).coerceAtLeast(1)
+                                                Text(
+                                                    text = "Ещё $diff XP",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Color(0xFFDC2626)
+                                                )
+                                            }
+                                        }
+                                        tier.unlockDescriptions.forEach { desc ->
+                                            Text(
+                                                text = "• $desc",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // Заголовок сетки инвентаря
         item(span = { GridItemSpan(2) }) {
             Row(
@@ -5711,6 +6018,7 @@ private fun RpgInventoryAndSkillsGridTabContent(
 
             InventoryGridItemCard(
                 item = item,
+                userLevel = userLevel,
                 effectivePriceCoins = effectivePrice,
                 owned = owned,
                 equipped = equipped,
@@ -5958,7 +6266,7 @@ private fun RpgInventoryAndSkillsGridTabContent(
 
 /**
  * Карточка предмета в 2-колоночной сетке инвентаря (LazyVerticalGrid):
- * - Визуальная иконка предмета
+ * - Визуальная иконка предмета + бейдж требуемого уровня (`Ур. X+` / `🔒 С X ур.`)
  * - Полное название `item.nameRu` и полное описание `item.descriptionRu` БЕЗ обрезки (`maxLines` снят),
  *   чтобы весь текст предмета был виден на карточке полностью.
  * - Для Администратора — кнопка быстрого изменения цены прямо на карточке.
@@ -5966,6 +6274,7 @@ private fun RpgInventoryAndSkillsGridTabContent(
 @Composable
 private fun InventoryGridItemCard(
     item: InventoryItem,
+    userLevel: Int = 1,
     effectivePriceCoins: Int = item.priceCoins,
     owned: Boolean,
     equipped: Boolean,
@@ -5985,6 +6294,7 @@ private fun InventoryGridItemCard(
         InventoryItemCategory.THEME -> Icons.Default.Badge
     }
     val isPurchasableWithCoins = !owned && effectivePriceCoins > 0
+    val isLevelMet = userLevel >= item.minLevel
 
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -5995,16 +6305,20 @@ private fun InventoryGridItemCard(
         },
         border = BorderStroke(
             width = if (equipped) 2.dp else 1.dp,
-            color = if (equipped) itemAccent else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+            color = when {
+                equipped -> itemAccent
+                !owned && !isLevelMet -> Color(0xFFDC2626).copy(alpha = 0.35f)
+                else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+            }
         ),
         modifier = Modifier
             .fillMaxWidth()
-            .alpha(if (owned) 1f else if (isPurchasableWithCoins) 0.92f else 0.65f)
+            .alpha(if (owned) 1f else if (isPurchasableWithCoins && isLevelMet) 0.92f else 0.72f)
             .clip(RoundedCornerShape(16.dp))
             .clickable {
                 if (owned && isSelf) {
                     onEquip()
-                } else if (isPurchasableWithCoins && isSelf && canAffordPurchase) {
+                } else if (isPurchasableWithCoins && isSelf && isLevelMet && canAffordPurchase) {
                     onEquip()
                 } else {
                     onToggleRevealCondition()
@@ -6043,6 +6357,23 @@ private fun InventoryGridItemCard(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = if (owned || isLevelMet) {
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                        } else {
+                            Color(0xFFDC2626).copy(alpha = 0.14f)
+                        }
+                    ) {
+                        Text(
+                            text = if (owned || isLevelMet) "Ур. ${item.minLevel}+" else "🔒 С ${item.minLevel} ур.",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = if (owned || isLevelMet) MaterialTheme.colorScheme.primary else Color(0xFFDC2626),
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+
                     if (!owned) {
                         if (isPurchasableWithCoins) {
                             Surface(
@@ -6112,6 +6443,15 @@ private fun InventoryGridItemCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
+            if (!owned && !isLevelMet) {
+                Text(
+                    text = "🔒 Доступно для получения с ${item.minLevel}-го уровня (сейчас: $userLevel ур.)",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color(0xFFDC2626)
+                )
+            }
+
             if (owned && isSelf) {
                 OutlinedButton(
                     onClick = onEquip,
@@ -6130,7 +6470,7 @@ private fun InventoryGridItemCard(
             } else if (isPurchasableWithCoins && isSelf) {
                 Button(
                     onClick = onEquip,
-                    enabled = canAffordPurchase,
+                    enabled = isLevelMet && canAffordPurchase,
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -6138,7 +6478,11 @@ private fun InventoryGridItemCard(
                         .testTag("rpg_buy_item_${item.id}")
                 ) {
                     Text(
-                        text = "Купить • 💎 $effectivePriceCoins",
+                        text = if (isLevelMet) {
+                            "Купить • 💎 $effectivePriceCoins"
+                        } else {
+                            "🔒 С ${item.minLevel} ур. • 💎 $effectivePriceCoins"
+                        },
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1

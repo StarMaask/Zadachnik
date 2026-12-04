@@ -405,7 +405,8 @@ object RpgProgressionEngine {
             descriptionRu = "Выдаётся за первый подтверждённый отчёт",
             category = InventoryItemCategory.BADGE,
             rarity = AchievementRarity.COMMON,
-            accentHexLong = 0xFF10B981
+            accentHexLong = 0xFF10B981,
+            minLevel = 1
         ),
         InventoryItem(
             id = "item_badge_streak5",
@@ -413,7 +414,8 @@ object RpgProgressionEngine {
             descriptionRu = "За серию 5 дней без срывов",
             category = InventoryItemCategory.BADGE,
             rarity = AchievementRarity.COMMON,
-            accentHexLong = 0xFFF59E0B
+            accentHexLong = 0xFFF59E0B,
+            minLevel = 2
         ),
         InventoryItem(
             id = "item_badge_lens",
@@ -421,7 +423,8 @@ object RpgProgressionEngine {
             descriptionRu = "За эталонную фотофиксацию работ",
             category = InventoryItemCategory.BADGE,
             rarity = AchievementRarity.RARE,
-            accentHexLong = 0xFF0284C7
+            accentHexLong = 0xFF0284C7,
+            minLevel = 3
         ),
         InventoryItem(
             id = "item_frame_cobalt",
@@ -429,7 +432,8 @@ object RpgProgressionEngine {
             descriptionRu = "Рамка профиля за 10-дневную серию",
             category = InventoryItemCategory.AVATAR_FRAME,
             rarity = AchievementRarity.RARE,
-            accentHexLong = 0xFF2563EB
+            accentHexLong = 0xFF2563EB,
+            minLevel = 4
         ),
         InventoryItem(
             id = "item_frame_gold",
@@ -437,7 +441,8 @@ object RpgProgressionEngine {
             descriptionRu = "Рамка профиля за безупречную репутацию (90+)",
             category = InventoryItemCategory.AVATAR_FRAME,
             rarity = AchievementRarity.EPIC,
-            accentHexLong = 0xFFD97706
+            accentHexLong = 0xFFD97706,
+            minLevel = 5
         ),
         InventoryItem(
             id = "item_title_guardian",
@@ -445,7 +450,8 @@ object RpgProgressionEngine {
             descriptionRu = "Почётный титул за выполнение аварийных задач",
             category = InventoryItemCategory.TITLE,
             rarity = AchievementRarity.EPIC,
-            accentHexLong = 0xFFDC2626
+            accentHexLong = 0xFFDC2626,
+            minLevel = 6
         ),
         InventoryItem(
             id = "item_title_legend",
@@ -453,7 +459,8 @@ object RpgProgressionEngine {
             descriptionRu = "Легендарный титул за серию 20 дней подряд",
             category = InventoryItemCategory.TITLE,
             rarity = AchievementRarity.LEGENDARY,
-            accentHexLong = 0xFF7C3AED
+            accentHexLong = 0xFF7C3AED,
+            minLevel = 8
         ),
         InventoryItem(
             id = "item_badge_prestige",
@@ -461,9 +468,10 @@ object RpgProgressionEngine {
             descriptionRu = "Отличительный знак ветерана Престижа",
             category = InventoryItemCategory.BADGE,
             rarity = AchievementRarity.LEGENDARY,
-            accentHexLong = 0xFFD97706
+            accentHexLong = 0xFFD97706,
+            minLevel = 10
         ),
-        // Покупаемые в Магазине за 💎 кристаллы рамки, титулы, штампы и темы
+        // Покупаемые в Магазине за 💎 кристаллы рамки, титулы, штампы и темы (с привязкой к уровню)
         InventoryItem(
             id = "item_frame_arc_6kv",
             nameRu = "Электрическая дуга 6 кВ",
@@ -471,7 +479,8 @@ object RpgProgressionEngine {
             category = InventoryItemCategory.AVATAR_FRAME,
             rarity = AchievementRarity.RARE,
             accentHexLong = 0xFF38BDF8,
-            priceCoins = 140
+            priceCoins = 140,
+            minLevel = 3
         ),
         InventoryItem(
             id = "item_frame_flange_gold",
@@ -480,7 +489,8 @@ object RpgProgressionEngine {
             category = InventoryItemCategory.AVATAR_FRAME,
             rarity = AchievementRarity.EPIC,
             accentHexLong = 0xFFF59E0B,
-            priceCoins = 180
+            priceCoins = 180,
+            minLevel = 6
         ),
         InventoryItem(
             id = "item_frame_scada_plasma",
@@ -489,7 +499,8 @@ object RpgProgressionEngine {
             category = InventoryItemCategory.AVATAR_FRAME,
             rarity = AchievementRarity.EPIC,
             accentHexLong = 0xFFA855F7,
-            priceCoins = 220
+            priceCoins = 220,
+            minLevel = 8
         ),
         InventoryItem(
             id = "item_frame_arctic_shield",
@@ -498,7 +509,8 @@ object RpgProgressionEngine {
             category = InventoryItemCategory.AVATAR_FRAME,
             rarity = AchievementRarity.LEGENDARY,
             accentHexLong = 0xFF06B6D4,
-            priceCoins = 260
+            priceCoins = 260,
+            minLevel = 10
         ),
         InventoryItem(
             id = "item_title_metran_keeper",
@@ -507,7 +519,8 @@ object RpgProgressionEngine {
             category = InventoryItemCategory.TITLE,
             rarity = AchievementRarity.RARE,
             accentHexLong = 0xFF10B981,
-            priceCoins = 110
+            priceCoins = 110,
+            minLevel = 2
         ),
         InventoryItem(
             id = "item_title_ppr_legend",
@@ -516,7 +529,8 @@ object RpgProgressionEngine {
             category = InventoryItemCategory.TITLE,
             rarity = AchievementRarity.RARE,
             accentHexLong = 0xFF3B82F6,
-            priceCoins = 130
+            priceCoins = 130,
+            minLevel = 4
         ),
         InventoryItem(
             id = "item_title_technadzor_proof",
@@ -525,7 +539,8 @@ object RpgProgressionEngine {
             category = InventoryItemCategory.TITLE,
             rarity = AchievementRarity.EPIC,
             accentHexLong = 0xFFEC4899,
-            priceCoins = 150
+            priceCoins = 150,
+            minLevel = 7
         ),
         InventoryItem(
             id = "item_title_zero_accident_titan",
@@ -534,7 +549,8 @@ object RpgProgressionEngine {
             category = InventoryItemCategory.TITLE,
             rarity = AchievementRarity.LEGENDARY,
             accentHexLong = 0xFFEAB308,
-            priceCoins = 240
+            priceCoins = 240,
+            minLevel = 12
         ),
         InventoryItem(
             id = "item_badge_gost_stamp",
@@ -543,7 +559,8 @@ object RpgProgressionEngine {
             category = InventoryItemCategory.BADGE,
             rarity = AchievementRarity.EPIC,
             accentHexLong = 0xFF14B8A6,
-            priceCoins = 140
+            priceCoins = 140,
+            minLevel = 5
         ),
         InventoryItem(
             id = "item_theme_gold_leader",
@@ -552,7 +569,8 @@ object RpgProgressionEngine {
             category = InventoryItemCategory.THEME,
             rarity = AchievementRarity.LEGENDARY,
             accentHexLong = 0xFFF59E0B,
-            priceCoins = 200
+            priceCoins = 200,
+            minLevel = 3
         )
     )
 
@@ -1775,7 +1793,8 @@ object RpgProgressionEngine {
             serviceTag = "УЭСАиТМ",
             visualStyle = AvatarVisualStyle.ANIME_MAGE,
             rarity = AchievementRarity.COMMON,
-            priceCoins = 0
+            priceCoins = 0,
+            minLevel = 1
         ),
         WorkAvatarPreset(
             id = "av_plc_shaman",
@@ -1787,7 +1806,8 @@ object RpgProgressionEngine {
             serviceTag = "АСУТП",
             visualStyle = AvatarVisualStyle.FANTASY_SHAMAN,
             rarity = AchievementRarity.EPIC,
-            priceCoins = 220
+            priceCoins = 220,
+            minLevel = 3
         ),
         WorkAvatarPreset(
             id = "av_metran_tamer",
@@ -1799,7 +1819,8 @@ object RpgProgressionEngine {
             serviceTag = "КИПиА",
             visualStyle = AvatarVisualStyle.ANIME_RANGER,
             rarity = AchievementRarity.RARE,
-            priceCoins = 120
+            priceCoins = 120,
+            minLevel = 3
         ),
         WorkAvatarPreset(
             id = "av_wago_guru",
@@ -1811,7 +1832,8 @@ object RpgProgressionEngine {
             serviceTag = "УЭСАиТМ",
             visualStyle = AvatarVisualStyle.ANIME_SAMURAI,
             rarity = AchievementRarity.COMMON,
-            priceCoins = 0
+            priceCoins = 0,
+            minLevel = 1
         ),
         WorkAvatarPreset(
             id = "av_grinder_master",
@@ -1823,7 +1845,8 @@ object RpgProgressionEngine {
             serviceTag = "ОГМ",
             visualStyle = AvatarVisualStyle.FANTASY_BERSERKER,
             rarity = AchievementRarity.COMMON,
-            priceCoins = 0
+            priceCoins = 0,
+            minLevel = 1
         ),
         WorkAvatarPreset(
             id = "av_compression_hunter",
@@ -1835,7 +1858,8 @@ object RpgProgressionEngine {
             serviceTag = "ОГМ",
             visualStyle = AvatarVisualStyle.ANIME_ALCHEMIST,
             rarity = AchievementRarity.COMMON,
-            priceCoins = 60
+            priceCoins = 60,
+            minLevel = 2
         ),
         WorkAvatarPreset(
             id = "av_cable_ninja",
@@ -1847,7 +1871,8 @@ object RpgProgressionEngine {
             serviceTag = "УЭСАиТМ",
             visualStyle = AvatarVisualStyle.ANIME_SHINOBI,
             rarity = AchievementRarity.RARE,
-            priceCoins = 120
+            priceCoins = 120,
+            minLevel = 3
         ),
         WorkAvatarPreset(
             id = "av_valve_whisperer",
@@ -1859,7 +1884,8 @@ object RpgProgressionEngine {
             serviceTag = "ОГМ",
             visualStyle = AvatarVisualStyle.FANTASY_PALADIN,
             rarity = AchievementRarity.COMMON,
-            priceCoins = 60
+            priceCoins = 60,
+            minLevel = 2
         ),
         WorkAvatarPreset(
             id = "av_spark_inspector",
@@ -1871,7 +1897,8 @@ object RpgProgressionEngine {
             serviceTag = "ОГЭ",
             visualStyle = AvatarVisualStyle.ANIME_INQUISITOR,
             rarity = AchievementRarity.COMMON,
-            priceCoins = 60
+            priceCoins = 60,
+            minLevel = 2
         ),
         WorkAvatarPreset(
             id = "av_journal_lord",
@@ -1883,7 +1910,8 @@ object RpgProgressionEngine {
             serviceTag = "ИТР",
             visualStyle = AvatarVisualStyle.ANIME_SOVEREIGN,
             rarity = AchievementRarity.RARE,
-            priceCoins = 120
+            priceCoins = 120,
+            minLevel = 4
         ),
         WorkAvatarPreset(
             id = "av_multimeter_knight",
@@ -1895,7 +1923,8 @@ object RpgProgressionEngine {
             serviceTag = "КИПиА",
             visualStyle = AvatarVisualStyle.FANTASY_KNIGHT,
             rarity = AchievementRarity.COMMON,
-            priceCoins = 60
+            priceCoins = 60,
+            minLevel = 2
         ),
         WorkAvatarPreset(
             id = "av_zip_guardian",
@@ -1907,7 +1936,8 @@ object RpgProgressionEngine {
             serviceTag = "ЗИП",
             visualStyle = AvatarVisualStyle.FANTASY_WARLOCK,
             rarity = AchievementRarity.RARE,
-            priceCoins = 120
+            priceCoins = 120,
+            minLevel = 4
         ),
         WorkAvatarPreset(
             id = "av_scheme_archmage",
@@ -1919,7 +1949,8 @@ object RpgProgressionEngine {
             serviceTag = "ОГЭ",
             visualStyle = AvatarVisualStyle.FANTASY_ARCHMAGE,
             rarity = AchievementRarity.EPIC,
-            priceCoins = 220
+            priceCoins = 220,
+            minLevel = 6
         ),
         WorkAvatarPreset(
             id = "av_flange_bogatyr",
@@ -1931,7 +1962,8 @@ object RpgProgressionEngine {
             serviceTag = "ОГМ",
             visualStyle = AvatarVisualStyle.FANTASY_BOGATYR,
             rarity = AchievementRarity.COMMON,
-            priceCoins = 60
+            priceCoins = 60,
+            minLevel = 2
         ),
         WorkAvatarPreset(
             id = "av_photo_sniper",
@@ -1943,7 +1975,8 @@ object RpgProgressionEngine {
             serviceTag = "Контроль",
             visualStyle = AvatarVisualStyle.ANIME_SNIPER,
             rarity = AchievementRarity.RARE,
-            priceCoins = 120
+            priceCoins = 120,
+            minLevel = 5
         ),
         WorkAvatarPreset(
             id = "av_helmet_professor",
@@ -1955,7 +1988,8 @@ object RpgProgressionEngine {
             serviceTag = "ТБ",
             visualStyle = AvatarVisualStyle.ANIME_PROFESSOR,
             rarity = AchievementRarity.COMMON,
-            priceCoins = 0
+            priceCoins = 0,
+            minLevel = 1
         ),
         WorkAvatarPreset(
             id = "av_cathode_baron",
@@ -1967,7 +2001,8 @@ object RpgProgressionEngine {
             serviceTag = "ОЭН",
             visualStyle = AvatarVisualStyle.FANTASY_BARON,
             rarity = AchievementRarity.EPIC,
-            priceCoins = 220
+            priceCoins = 220,
+            minLevel = 6
         ),
         WorkAvatarPreset(
             id = "av_night_briefing_legend",
@@ -1979,7 +2014,8 @@ object RpgProgressionEngine {
             serviceTag = "Смена",
             visualStyle = AvatarVisualStyle.ANIME_DEMON_LORD,
             rarity = AchievementRarity.COMMON,
-            priceCoins = 60
+            priceCoins = 60,
+            minLevel = 2
         ),
         WorkAvatarPreset(
             id = "av_cyber_fitter",
@@ -1991,7 +2027,8 @@ object RpgProgressionEngine {
             serviceTag = "КИПиА",
             visualStyle = AvatarVisualStyle.ANIME_MECHA,
             rarity = AchievementRarity.LEGENDARY,
-            priceCoins = 350
+            priceCoins = 350,
+            minLevel = 9
         ),
         WorkAvatarPreset(
             id = "av_estacada_hawk",
@@ -2003,7 +2040,8 @@ object RpgProgressionEngine {
             serviceTag = "УЭСАиТМ",
             visualStyle = AvatarVisualStyle.FANTASY_VALKYRIE,
             rarity = AchievementRarity.RARE,
-            priceCoins = 120
+            priceCoins = 120,
+            minLevel = 5
         ),
         WorkAvatarPreset(
             id = "av_manometer_oracle",
@@ -2015,7 +2053,8 @@ object RpgProgressionEngine {
             serviceTag = "КИПиА",
             visualStyle = AvatarVisualStyle.FANTASY_ORACLE,
             rarity = AchievementRarity.EPIC,
-            priceCoins = 220
+            priceCoins = 220,
+            minLevel = 7
         ),
         WorkAvatarPreset(
             id = "av_deadline_therapist",
@@ -2027,7 +2066,8 @@ object RpgProgressionEngine {
             serviceTag = "Смена",
             visualStyle = AvatarVisualStyle.ANIME_PHANTOM,
             rarity = AchievementRarity.EPIC,
-            priceCoins = 220
+            priceCoins = 220,
+            minLevel = 8
         ),
         WorkAvatarPreset(
             id = "av_megger_lord",
@@ -2039,7 +2079,8 @@ object RpgProgressionEngine {
             serviceTag = "ОГЭ",
             visualStyle = AvatarVisualStyle.ANIME_OVERLORD,
             rarity = AchievementRarity.LEGENDARY,
-            priceCoins = 350
+            priceCoins = 350,
+            minLevel = 10
         ),
         WorkAvatarPreset(
             id = "av_arctic_shift_wolf",
@@ -2051,9 +2092,68 @@ object RpgProgressionEngine {
             serviceTag = "Обход",
             visualStyle = AvatarVisualStyle.ANIME_FENRIR,
             rarity = AchievementRarity.LEGENDARY,
-            priceCoins = 350
+            priceCoins = 350,
+            minLevel = 12
         )
     )
+
+    data class LevelUnlockTierSummary(
+        val level: Int,
+        val xpRequired: Int,
+        val isReached: Boolean,
+        val unlockDescriptions: List<String>
+    )
+
+    fun isLevelRequirementMet(
+        profile: EmployeeRpgProfile,
+        config: GamificationConfig,
+        minLevel: Int
+    ): Boolean {
+        val currentLevel = resolveUserLevel(profile.totalXp, config).level
+        return currentLevel >= minLevel.coerceAtLeast(1)
+    }
+
+    /**
+     * Формирует дорожную карту открытий по уровням (от 1 до 12+), чтобы сотрудник видел,
+     * какие 3D-аватары, титулы, рамки, бустеры и привилегии открываются за накопление опыта (XP).
+     */
+    fun buildLevelUnlockRoadmap(
+        currentTotalXp: Int,
+        config: GamificationConfig = GamificationConfig()
+    ): List<LevelUnlockTierSummary> {
+        val currentLevel = resolveUserLevel(currentTotalXp, config).level
+        val allLevels = (
+            workAvatarCatalog.map { it.minLevel } +
+                inventoryCatalog.map { it.minLevel } +
+                ShopConsumableType.entries.map { it.minLevel } +
+                WorkPerkType.entries.map { it.minLevel }
+            ).distinct().sorted()
+
+        return allLevels.map { lvl ->
+            val items = mutableListOf<String>()
+            if (lvl == 3) {
+                items.add("📊 Доступ к сводке персонала своего участка")
+            }
+            workAvatarCatalog.filter { it.minLevel == lvl }.forEach { av ->
+                items.add("🎭 Аватар: ${av.titleRu}")
+            }
+            ShopConsumableType.entries.filter { it.minLevel == lvl }.forEach { cons ->
+                items.add("${cons.emoji} Бустер: ${cons.titleRu}")
+            }
+            inventoryCatalog.filter { it.minLevel == lvl && config.priceForInventoryItem(it) > 0 }.forEach { inv ->
+                items.add("✨ ${inv.category.titleRu}: ${inv.nameRu}")
+            }
+            WorkPerkType.entries.filter { it.minLevel == lvl }.forEach { perk ->
+                items.add("${perk.emoji} Привилегия: ${perk.titleRu}")
+            }
+            LevelUnlockTierSummary(
+                level = lvl,
+                xpRequired = config.xpRequiredForLevel(lvl),
+                isReached = currentLevel >= lvl,
+                unlockDescriptions = items
+            )
+        }
+    }
 
     fun resolveAvatarPreset(presetId: String): WorkAvatarPreset? {
         if (presetId.isBlank()) return null
@@ -2216,7 +2316,7 @@ object RpgProgressionEngine {
 
     /**
      * Покупка (если образ закрыт) или выбор (если уже открыт) фэнтези/аниме аватара за валюту (💎 кристаллы),
-     * получаемую за выполнение задач.
+     * получаемую за выполнение задач, с проверкой требуемого уровня сотрудника.
      */
     fun purchaseOrSelectAvatar(
         state: RpgWorkspaceState,
@@ -2240,6 +2340,16 @@ object RpgProgressionEngine {
         if (alreadyUnlocked) {
             val next = setEmployeeAvatar(state, employee.id, preset.id, "", effectiveEmail)
             return Result.success(next to "Выбран образ: «${preset.titleRu}»")
+        }
+
+        val currentLevel = resolveUserLevel(currentProfile.totalXp, state.config).level
+        if (currentLevel < preset.minLevel) {
+            val neededXp = (state.config.xpRequiredForLevel(preset.minLevel) - currentProfile.totalXp).coerceAtLeast(1)
+            return Result.failure(
+                IllegalStateException(
+                    "Образ «${preset.titleRu}» открывается с ${preset.minLevel}-го уровня (ваш уровень: $currentLevel, нужно ещё $neededXp XP). Выполняйте задания для повышения уровня!"
+                )
+            )
         }
 
         val price = state.config.priceForAvatar(preset)
@@ -2319,6 +2429,16 @@ object RpgProgressionEngine {
             )
         }
 
+        val currentLevel = resolveUserLevel(profile.totalXp, working.config).level
+        if (currentLevel < item.minLevel) {
+            val neededXp = (working.config.xpRequiredForLevel(item.minLevel) - profile.totalXp).coerceAtLeast(1)
+            return Result.failure(
+                IllegalStateException(
+                    "Предмет «${item.nameRu}» доступен с ${item.minLevel}-го уровня (ваш уровень: $currentLevel, нужно ещё $neededXp XP)"
+                )
+            )
+        }
+
         if (profile.avatarCoins < itemPrice) {
             val deficit = itemPrice - profile.avatarCoins
             return Result.failure(
@@ -2358,7 +2478,7 @@ object RpgProgressionEngine {
     }
 
     /**
-     * Покупка цифровых расходников, бустеров и страховок за 💎 кристаллы.
+     * Покупка цифровых расходников, бустеров и страховок за 💎 кристаллы (с проверкой уровня).
      */
     fun purchaseShopConsumable(
         state: RpgWorkspaceState,
@@ -2367,6 +2487,16 @@ object RpgProgressionEngine {
     ): Result<Pair<RpgWorkspaceState, String>> {
         var working = ensureProfile(state, employee.id, employee.email)
         val profile = working.profileForEmployee(employee)
+        val currentLevel = resolveUserLevel(profile.totalXp, working.config).level
+        if (currentLevel < consumable.minLevel) {
+            val neededXp = (working.config.xpRequiredForLevel(consumable.minLevel) - profile.totalXp).coerceAtLeast(1)
+            return Result.failure(
+                IllegalStateException(
+                    "Бустер «${consumable.titleRu}» открывается с ${consumable.minLevel}-го уровня (ваш уровень: $currentLevel, нужно ещё $neededXp XP)"
+                )
+            )
+        }
+
         val price = working.config.priceForConsumable(consumable)
 
         if (profile.avatarCoins < price) {
@@ -2488,7 +2618,7 @@ object RpgProgressionEngine {
     }
 
     /**
-     * Покупка купона реальной производственной привилегии («Биржа бонусов участка»).
+     * Покупка купона реальной производственной привилегии («Биржа бонусов участка») с проверкой уровня.
      */
     fun redeemWorkPerk(
         state: RpgWorkspaceState,
@@ -2497,6 +2627,16 @@ object RpgProgressionEngine {
     ): Result<Pair<RpgWorkspaceState, String>> {
         var working = ensureProfile(state, employee.id, employee.email)
         val profile = working.profileForEmployee(employee)
+        val currentLevel = resolveUserLevel(profile.totalXp, working.config).level
+        if (currentLevel < perk.minLevel) {
+            val neededXp = (working.config.xpRequiredForLevel(perk.minLevel) - profile.totalXp).coerceAtLeast(1)
+            return Result.failure(
+                IllegalStateException(
+                    "Привилегия «${perk.titleRu}» доступна с ${perk.minLevel}-го уровня (ваш уровень: $currentLevel, нужно ещё $neededXp XP)"
+                )
+            )
+        }
+
         val price = working.config.priceForWorkPerk(perk)
 
         if (profile.avatarCoins < price) {
@@ -2775,11 +2915,16 @@ object RpgProgressionEngine {
         val seedStr = deterministicSeed.ifBlank { "${employee.id}_${profile.avatarCoins}_${working.transactions.size}_$nowMillis" }
         val roll = ((seedStr.hashCode() and 0x7FFFFFFF) % 100) + 1
 
+        val currentLevel = resolveUserLevel(profile.totalXp, working.config).level
         val unownedAvatars = workAvatarCatalog.filter {
-            working.config.priceForAvatar(it) > 0 && !isAvatarUnlocked(employee, profile, it.id, working.config)
+            it.minLevel <= currentLevel &&
+                working.config.priceForAvatar(it) > 0 &&
+                !isAvatarUnlocked(employee, profile, it.id, working.config)
         }
         val unownedItems = inventoryCatalog.filter {
-            working.config.priceForInventoryItem(it) > 0 && it.id !in profile.inventory.ownedItemIds
+            it.minLevel <= currentLevel &&
+                working.config.priceForInventoryItem(it) > 0 &&
+                it.id !in profile.inventory.ownedItemIds
         }
 
         val nextCoinsBase = (profile.avatarCoins - boxPrice).coerceAtLeast(0)

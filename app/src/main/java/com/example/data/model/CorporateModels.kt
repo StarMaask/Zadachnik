@@ -1213,6 +1213,9 @@ data class TaskDocument(
         val cleanTaskTitle = title.trim()
         return all.filterNot { item ->
             item.id == "sub_vol_main" ||
+                item.id.startsWith("Подготовить ЗИП") ||
+                item.id.startsWith("Устранить дефект на узле") ||
+                item.id.startsWith("Контрольная проверка и фотофиксация") ||
                 (all.size > 1 && cleanTaskTitle.isNotBlank() && item.title.trim().equals(cleanTaskTitle, ignoreCase = true) && item.id.startsWith("sub_vol"))
         }
     }
@@ -2068,6 +2071,7 @@ data class EquipmentDefectEntry(
     val status: EquipmentDefectStatus = EquipmentDefectStatus.OPEN,
     val photoUri: String = "",
     val photoItems: List<String> = emptyList(),
+    val checklistItems: List<String> = emptyList(),
     val reportedById: String = "",
     val reportedByName: String = "",
     val reportedEpochDay: Long = 20768L,
@@ -2080,6 +2084,9 @@ data class EquipmentDefectEntry(
 ) {
     val priorityEnum: TaskPriority
         get() = TaskPriority.fromCode(priority)
+
+    fun decodedChecklist(): List<SubtaskItem> =
+        checklistItems.mapIndexed { idx, raw -> SubtaskItem.parseFromRawLine(raw, idx + 1) }
 
     fun decodedPhotos(): List<PhotoReportItem> {
         if (photoItems.isNotEmpty()) {
@@ -2123,11 +2130,6 @@ data class EquipmentDefectEntry(
             append("Узел оборудования: $cleanNode ($cleanService)\n")
             append("Необходимый ЗИП и материалы: $cleanZip")
         }
-        val checklist = listOf(
-            "Подготовить ЗИП ($cleanZip)|1.0|компл.",
-            "Устранить дефект на узле $cleanNode|1.0|шт",
-            "Контрольная проверка и фотофиксация [ДО] / [ПОСЛЕ]|2.0|шт"
-        )
         val encodedPhotos = decodedPhotos().map { it.encode() }
         return TaskDraft(
             title = "Устранение дефекта [$cleanNode]: ${title.trim()}",
@@ -2145,7 +2147,7 @@ data class EquipmentDefectEntry(
             targetVolume = 1.0,
             volumeUnit = "компл.",
             tags = listOf("Дефект", cleanNode, cleanService).distinct(),
-            subtasks = checklist,
+            subtasks = checklistItems,
             geoLocation = overrideSiteName.ifBlank { cleanService },
             placeOnTaskBoard = true,
             targetBoardSubdivision = cleanService,
@@ -2183,11 +2185,6 @@ data class EquipmentDefectEntry(
             append("Узел оборудования: $cleanNode ($cleanService)\n")
             append("Необходимый ЗИП и материалы: $cleanZip")
         }
-        val checklist = listOf(
-            "Подготовить ЗИП ($cleanZip)|1.0|компл.",
-            "Устранить дефект на узле $cleanNode|1.0|шт",
-            "Контрольная проверка и фотофиксация [ДО] / [ПОСЛЕ]|2.0|шт"
-        )
         val encodedPhotos = decodedPhotos().map { it.encode() }
         return TaskDraft(
             title = "Устранение дефекта [$cleanNode]: ${title.trim()}",
@@ -2205,8 +2202,8 @@ data class EquipmentDefectEntry(
             targetVolume = 1.0,
             volumeUnit = "компл.",
             tags = listOf("Дефект", cleanNode, cleanService).distinct(),
-            subtasks = checklist,
-            geoLocation = overrideSiteName.ifBlank { "ЛПДС \"Быково\"" },
+            subtasks = checklistItems,
+            geoLocation = overrideSiteName.ifBlank { cleanService },
             placeOnTaskBoard = false,
             targetBoardSubdivision = cleanService,
             photoItems = encodedPhotos

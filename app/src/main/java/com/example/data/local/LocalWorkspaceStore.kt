@@ -38,10 +38,24 @@ object LocalWorkspaceStore {
         "Административно-управленческий персонал"
     )
 
+    val AUTO_DEFAULT_SUBDIVISIONS = setOf(
+        "ЛПДС \"Быково\"",
+        "ЛПДС «Быково»",
+        "ЛПДС Быково",
+        "Основное подразделение",
+        "Бригада №1 • Монолит и ЖБК",
+        "Бригада №2 • Инженерные сети (ЭОМ и ОВиК)",
+        "Служба ИТР и стройконтроля",
+        "Административно-управленческий персонал"
+    )
+
     private val LEGACY_FAKE_SITES = setOf(
         "Участок №1 — ПГС и Инженерные сети",
         "Участок №2 — СМР и Отделка",
-        "Участок №3 — Наружные сети и Благоустройство"
+        "Участок №3 — Наружные сети и Благоустройство",
+        "ЛПДС \"Быково\"",
+        "ЛПДС «Быково»",
+        "Основное подразделение"
     )
 
     fun loadNotifiedTaskEvents(context: Context): Set<String> {
@@ -130,19 +144,25 @@ object LocalWorkspaceStore {
                 }
             }.getOrDefault(emptyList())
         }
-        val fromApprovedMembers = loadMembers(context)
-            .filter { !it.isPendingRole && !it.isRejected && !it.isWorkspaceConfig }
-            .map { it.groupName.trim() }
-            .filter { it.isNotBlank() && it !in LEGACY_FAKE_SUBDIVISIONS && it != "Основное подразделение" }
         val fromConfig = loadMembers(context)
             .firstOrNull { it.isWorkspaceConfig }
             ?.decodeWorkspaceSubdivisions()
             .orEmpty()
-        return (fromStore + fromConfig + fromApprovedMembers).distinct()
+        val cleaned = (fromStore + fromConfig)
+            .map { it.trim() }
+            .filter { it.isNotBlank() && it !in AUTO_DEFAULT_SUBDIVISIONS }
+            .distinct()
+        if (cleaned != fromStore && !raw.isNullOrBlank()) {
+            saveSubdivisions(context, cleaned)
+        }
+        return cleaned
     }
 
     fun saveSubdivisions(context: Context, subdivisions: List<String>) {
-        val cleaned = subdivisions.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        val cleaned = subdivisions
+            .map { it.trim() }
+            .filter { it.isNotBlank() && it !in AUTO_DEFAULT_SUBDIVISIONS }
+            .distinct()
         val arr = JSONArray(cleaned)
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
@@ -166,17 +186,16 @@ object LocalWorkspaceStore {
                 }
             }.getOrDefault(emptyList())
         }
-        val fromApprovedMembers = loadMembers(context)
-            .filter { !it.isPendingRole && !it.isRejected && !it.isWorkspaceConfig }
-            .map { it.effectiveSiteName.trim() }
-            .filter { it.isNotBlank() && it !in LEGACY_FAKE_SITES }
         val fromConfig = loadMembers(context)
             .firstOrNull { it.isWorkspaceConfig }
             ?.decodeWorkspaceSites()
             .orEmpty()
         val activeSite = prefs.getString(KEY_SITE_NAME, null)?.trim().orEmpty()
         val extraActive = if (activeSite.isNotBlank() && activeSite !in LEGACY_FAKE_SITES) listOf(activeSite) else emptyList()
-        return (fromStore + fromConfig + extraActive + fromApprovedMembers).distinct()
+        return (fromStore + fromConfig + extraActive)
+            .map { it.trim() }
+            .filter { it.isNotBlank() && it !in LEGACY_FAKE_SITES && it !in AUTO_DEFAULT_SUBDIVISIONS }
+            .distinct()
     }
 
     fun saveSites(context: Context, sites: List<String>) {
@@ -1116,6 +1135,7 @@ object LocalWorkspaceStore {
                 put("status", entry.status.code)
                 put("photoUri", entry.photoUri)
                 put("photoItems", JSONArray(entry.photoItems))
+                put("checklistItems", JSONArray(entry.checklistItems))
                 put("reportedById", entry.reportedById)
                 put("reportedByName", entry.reportedByName)
                 put("reportedEpochDay", entry.reportedEpochDay)
@@ -1139,12 +1159,13 @@ object LocalWorkspaceStore {
                     val id = obj.optString("id").ifBlank { continue }
                     if (id.startsWith("def_seed_")) continue
                     val photoItemsList = jsonArrayToList(obj.optJSONArray("photoItems"))
+                    val checklistItemsList = jsonArrayToList(obj.optJSONArray("checklistItems"))
                     add(
                         com.example.data.model.EquipmentDefectEntry(
                             id = id,
                             equipmentNode = obj.optString("equipmentNode", "Узел оборудования"),
                             serviceTag = obj.optString("serviceTag", "УЭСАиТМ"),
-                            siteName = obj.optString("siteName", "ЛПДС \"Быково\""),
+                            siteName = obj.optString("siteName", "УЭСАиТМ"),
                             title = obj.optString("title", "Замечание по оборудованию"),
                             description = obj.optString("description", ""),
                             requiredZip = obj.optString("requiredZip", ""),
@@ -1152,6 +1173,7 @@ object LocalWorkspaceStore {
                             status = com.example.data.model.EquipmentDefectStatus.fromCode(obj.optString("status", "OPEN")),
                             photoUri = obj.optString("photoUri", ""),
                             photoItems = photoItemsList,
+                            checklistItems = checklistItemsList,
                             reportedById = obj.optString("reportedById", ""),
                             reportedByName = obj.optString("reportedByName", ""),
                             reportedEpochDay = obj.optLong("reportedEpochDay", CorporateSeedData.BASE_EPOCH_DAY),

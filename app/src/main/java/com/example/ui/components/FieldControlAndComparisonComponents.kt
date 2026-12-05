@@ -58,6 +58,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -70,6 +71,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import com.example.data.model.SubtaskItem
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -833,6 +835,7 @@ fun DefectPhotoThumbnailsRow(
 fun QuickReportDefectDialog(
     currentUser: CorporateEmployee,
     sourceTask: TaskDocument? = null,
+    availableSites: List<String> = emptyList(),
     onDismiss: () -> Unit,
     onSaveDefect: (
         equipmentNode: String,
@@ -842,26 +845,38 @@ fun QuickReportDefectDialog(
         requiredZip: String,
         priority: TaskPriority,
         sendToBoardImmediately: Boolean,
-        photoItems: List<String>
+        photoItems: List<String>,
+        checklistItems: List<String>
     ) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
-    val serviceOptions = remember { listOf("УЭСАиТМ", "ОГЭ", "ОГМ", "ОЭН") }
+    val serviceOptions = remember(availableSites, currentUser.siteName) {
+        val cleaned = availableSites
+            .map { it.trim() }
+            .filter { it.isNotBlank() && it !in com.example.data.local.LocalWorkspaceStore.AUTO_DEFAULT_SUBDIVISIONS }
+            .distinct()
+        cleaned.ifEmpty {
+            val fallbackSite = currentUser.siteName.trim()
+                .takeIf { it.isNotBlank() && it !in com.example.data.local.LocalWorkspaceStore.AUTO_DEFAULT_SUBDIVISIONS }
+                ?: "УЭСАиТМ"
+            listOf(fallbackSite)
+        }
+    }
 
     var equipmentNode by remember(sourceTask) {
         mutableStateOf(
-            sourceTask?.geoLocation?.takeIf { it.isNotBlank() }
-                ?: sourceTask?.visibleTags?.firstOrNull { it.isNotBlank() }
+            sourceTask?.geoLocation?.takeIf { it.isNotBlank() && it !in com.example.data.local.LocalWorkspaceStore.AUTO_DEFAULT_SUBDIVISIONS }
+                ?: sourceTask?.visibleTags?.firstOrNull { it.isNotBlank() && it !in com.example.data.local.LocalWorkspaceStore.AUTO_DEFAULT_SUBDIVISIONS }
                 ?: ""
         )
     }
-    var selectedService by remember(currentUser) {
+    var selectedService by remember(currentUser, serviceOptions) {
         val defaultSrv = serviceOptions.firstOrNull {
-            currentUser.groupName.contains(it, ignoreCase = true) ||
-                currentUser.siteName.contains(it, ignoreCase = true)
-        } ?: "УЭСАиТМ"
+            currentUser.siteName.equals(it, ignoreCase = true) ||
+                currentUser.groupName.equals(it, ignoreCase = true)
+        } ?: serviceOptions.firstOrNull() ?: "УЭСАиТМ"
         mutableStateOf(defaultSrv)
     }
     var defectTitle by remember(sourceTask) {
@@ -872,6 +887,32 @@ fun QuickReportDefectDialog(
     var defectDescription by remember { mutableStateOf("") }
     var requiredZip by remember { mutableStateOf("") }
     var selectedPriority by remember { mutableStateOf(TaskPriority.HIGH) }
+
+    // Опциональный чек-лист работ по устранению дефекта (создаётся только если пользователь добавил пункты)
+    var draftChecklistItems by remember { mutableStateOf<List<SubtaskItem>>(emptyList()) }
+    var draftChecklistTitle by remember { mutableStateOf("") }
+    var draftChecklistVolume by remember { mutableStateOf("1") }
+    var draftChecklistUnit by remember { mutableStateOf("шт") }
+
+    val buildEncodedChecklist: () -> List<String> = {
+        val allItems = buildList {
+            addAll(draftChecklistItems)
+            if (draftChecklistTitle.isNotBlank()) {
+                val vol = (draftChecklistVolume.replace(",", ".").toDoubleOrNull() ?: 1.0).coerceAtLeast(0.1)
+                add(
+                    SubtaskItem(
+                        id = "def_sub_${System.currentTimeMillis()}_${size + 1}",
+                        title = draftChecklistTitle.trim(),
+                        isDone = false,
+                        targetVolume = vol,
+                        completedVolume = 0.0,
+                        unit = draftChecklistUnit.trim().ifBlank { "шт" }
+                    )
+                )
+            }
+        }
+        allItems.map { it.encode() }
+    }
 
     var capturedPhotos by remember { mutableStateOf<List<PhotoReportItem>>(emptyList()) }
     var isProcessingPhoto by remember { mutableStateOf(false) }
@@ -1053,7 +1094,7 @@ fun QuickReportDefectDialog(
                         }
                     }
 
-                    // Прокручиваемая область с полями ввода и блоком фотофиксации
+                    // Прокручиваемая область с полями ввода, фотофиксацией и чек-листом
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1073,23 +1114,48 @@ fun QuickReportDefectDialog(
                                 .testTag("defect_node_input")
                         )
 
-                        Text(
-                            text = "Участок / служба эксплуатации:",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            serviceOptions.forEach { srv ->
-                                FilterChip(
-                                    selected = selectedService == srv,
-                                    onClick = { selectedService = srv },
-                                    label = { Text(srv) }
+                        if (serviceOptions.size > 1) {
+                            Text(
+                                text = "Участок / служба эксплуатации:",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                serviceOptions.forEach { srv ->
+                                    FilterChip(
+                                        selected = selectedService == srv,
+                                        onClick = { selectedService = srv },
+                                        label = { Text(srv) }
+                                    )
+                                }
+                            }
+                        } else {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "Участок эксплуатации:",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
+                                Surface(
+                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
+                                    shape = RoundedCornerShape(8.dp)
+                                ) {
+                                    Text(
+                                        text = selectedService,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
                             }
                         }
 
@@ -1208,6 +1274,131 @@ fun QuickReportDefectDialog(
                             }
                         }
 
+                        // Блок создания чек-листа работ (опционально)
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f),
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Чек-лист работ по устранению (опционально):",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    if (draftChecklistItems.isNotEmpty()) {
+                                        Text(
+                                            text = "Пунктов: ${draftChecklistItems.size}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    OutlinedTextField(
+                                        value = draftChecklistTitle,
+                                        onValueChange = { draftChecklistTitle = it },
+                                        label = { Text("Пункт чек-листа") },
+                                        placeholder = { Text("Например: Заменить уплотнение") },
+                                        singleLine = true,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("defect_checklist_item_input")
+                                    )
+                                    OutlinedTextField(
+                                        value = draftChecklistVolume,
+                                        onValueChange = { draftChecklistVolume = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' } },
+                                        label = { Text("Кол-во") },
+                                        singleLine = true,
+                                        modifier = Modifier
+                                            .width(74.dp)
+                                            .testTag("defect_checklist_volume_input")
+                                    )
+                                    FilledIconButton(
+                                        onClick = {
+                                            if (draftChecklistTitle.isNotBlank()) {
+                                                val vol = (draftChecklistVolume.replace(",", ".").toDoubleOrNull() ?: 1.0).coerceAtLeast(0.1)
+                                                val item = SubtaskItem(
+                                                    id = "def_sub_${System.currentTimeMillis()}_${draftChecklistItems.size + 1}",
+                                                    title = draftChecklistTitle.trim(),
+                                                    isDone = false,
+                                                    targetVolume = vol,
+                                                    completedVolume = 0.0,
+                                                    unit = draftChecklistUnit.trim().ifBlank { "шт" }
+                                                )
+                                                draftChecklistItems = draftChecklistItems + item
+                                                draftChecklistTitle = ""
+                                                draftChecklistVolume = "1"
+                                            }
+                                        },
+                                        enabled = draftChecklistTitle.isNotBlank(),
+                                        modifier = Modifier
+                                            .size(44.dp)
+                                            .testTag("add_defect_checklist_item_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Add,
+                                            contentDescription = "Добавить пункт чек-листа"
+                                        )
+                                    }
+                                }
+
+                                if (draftChecklistItems.isNotEmpty()) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        draftChecklistItems.forEachIndexed { idx, item ->
+                                            Surface(
+                                                color = MaterialTheme.colorScheme.surface,
+                                                shape = RoundedCornerShape(10.dp),
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Text(
+                                                        text = "${idx + 1}. ${item.title} (${SubtaskItem.formatVolumeNumber(item.effectiveTargetVolume)} ${item.effectiveUnit})",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        fontWeight = FontWeight.Medium,
+                                                        modifier = Modifier.weight(1f)
+                                                    )
+                                                    IconButton(
+                                                        onClick = {
+                                                            draftChecklistItems = draftChecklistItems.filterNot { it.id == item.id }
+                                                        },
+                                                        modifier = Modifier.size(28.dp)
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Default.Close,
+                                                            contentDescription = "Удалить пункт",
+                                                            modifier = Modifier.size(16.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
                         OutlinedTextField(
                             value = requiredZip,
                             onValueChange = { requiredZip = it },
@@ -1271,7 +1462,8 @@ fun QuickReportDefectDialog(
                                         requiredZip.trim(),
                                         selectedPriority,
                                         true,
-                                        capturedPhotos.map { it.encode() }
+                                        capturedPhotos.map { it.encode() },
+                                        buildEncodedChecklist()
                                     )
                                 }
                             },
@@ -1302,7 +1494,8 @@ fun QuickReportDefectDialog(
                                         requiredZip.trim(),
                                         selectedPriority,
                                         false,
-                                        capturedPhotos.map { it.encode() }
+                                        capturedPhotos.map { it.encode() },
+                                        buildEncodedChecklist()
                                     )
                                 }
                             },
@@ -1350,6 +1543,7 @@ fun EquipmentDefectJournalDialog(
     defects: List<EquipmentDefectEntry>,
     currentUser: CorporateEmployee,
     employees: List<CorporateEmployee>,
+    availableSites: List<String> = emptyList(),
     onCreateDefectClick: () -> Unit,
     onSendDefectToTaskBoard: (defect: EquipmentDefectEntry) -> Unit = {},
     onConvertDefectToTomorrowTask: (defect: EquipmentDefectEntry, assignee: CorporateEmployee) -> Unit,
@@ -1367,6 +1561,13 @@ fun EquipmentDefectJournalDialog(
         mutableStateOf<Pair<PhotoReportItem, List<PhotoReportItem>>?>(null)
     }
     var previewDefectTitle by remember { mutableStateOf("") }
+
+    val configuredServices = remember(availableSites, defects) {
+        (availableSites + defects.map { it.serviceTag })
+            .map { it.trim() }
+            .filter { it.isNotBlank() && it !in com.example.data.local.LocalWorkspaceStore.AUTO_DEFAULT_SUBDIVISIONS }
+            .distinct()
+    }
 
     val targetAssignee = employees.getOrElse(selectedAssigneeIndex) { currentUser }
 
@@ -1501,7 +1702,7 @@ fun EquipmentDefectJournalDialog(
                     }
                 }
 
-                // Status & Service filter chips
+                // Status & Service filter chips (only actual configured sections if > 1)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1520,12 +1721,14 @@ fun EquipmentDefectJournalDialog(
                             label = { Text(st.titleRu) }
                         )
                     }
-                    listOf("ВСЕ", "УЭСАиТМ", "ОГЭ", "ОГМ", "ОЭН").forEach { srv ->
-                        FilterChip(
-                            selected = selectedServiceFilter == srv,
-                            onClick = { selectedServiceFilter = srv },
-                            label = { Text(if (srv == "ВСЕ") "Все службы" else srv) }
-                        )
+                    if (currentUser.role.isAdminOrHead && configuredServices.size > 1) {
+                        (listOf("ВСЕ") + configuredServices).forEach { srv ->
+                            FilterChip(
+                                selected = selectedServiceFilter == srv,
+                                onClick = { selectedServiceFilter = srv },
+                                label = { Text(if (srv == "ВСЕ") "Все участки" else srv) }
+                            )
+                        }
                     }
                 }
 
@@ -1577,6 +1780,9 @@ fun EquipmentDefectJournalDialog(
                             }
                             val defectPhotos = remember(defect.photoItems, defect.photoUri) {
                                 defect.decodedPhotos()
+                            }
+                            val defectChecklist = remember(defect.checklistItems) {
+                                defect.decodedChecklist()
                             }
                             Card(
                                 shape = RoundedCornerShape(16.dp),
@@ -1688,6 +1894,32 @@ fun EquipmentDefectJournalDialog(
                                         )
                                     }
 
+                                    if (defectChecklist.isNotEmpty()) {
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(10.dp),
+                                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Text(
+                                                    text = "Чек-лист работ (${defectChecklist.size}):",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                                defectChecklist.forEachIndexed { idx, item ->
+                                                    Text(
+                                                        text = "${idx + 1}. ${item.title} (${SubtaskItem.formatVolumeNumber(item.effectiveTargetVolume)} ${item.effectiveUnit})",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+
                                     if (defectPhotos.isNotEmpty()) {
                                         DefectPhotoThumbnailsRow(
                                             photos = defectPhotos,
@@ -1731,7 +1963,7 @@ fun EquipmentDefectJournalDialog(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
 
-                                    // Action buttons: Send to Task Board (default), Admin direct to Plan, and Mark Resolved
+                                    // Action buttons: Send to Task Board (default), Admin direct to Plan, and Admin Mark Resolved
                                     Column(
                                         modifier = Modifier.fillMaxWidth(),
                                         verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -1765,7 +1997,7 @@ fun EquipmentDefectJournalDialog(
                                                 }
                                             }
 
-                                            if (defect.status != EquipmentDefectStatus.RESOLVED) {
+                                            if (currentUser.role.isAdminOrHead && defect.status != EquipmentDefectStatus.RESOLVED) {
                                                 OutlinedButton(
                                                     onClick = { onMarkDefectResolved(defect.id) },
                                                     border = BorderStroke(1.dp, Color(0xFF16A34A)),

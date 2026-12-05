@@ -888,20 +888,20 @@ class EzhednevnikViewModel(
 
     private fun applyWorkspaceConfigDocument(configDoc: SiteMemberDocument) {
         val cloudSubdivisions = configDoc.decodeWorkspaceSubdivisions()
-        if (cloudSubdivisions.isNotEmpty()) {
-            val mergedSubs = (_subdivisionsList.value + cloudSubdivisions).distinct()
-            if (mergedSubs != _subdivisionsList.value) {
-                _subdivisionsList.value = mergedSubs
-                appContext?.let { LocalWorkspaceStore.saveSubdivisions(it, mergedSubs) }
-            }
+            .map { it.trim() }
+            .filter { it.isNotBlank() && it !in LocalWorkspaceStore.AUTO_DEFAULT_SUBDIVISIONS }
+            .distinct()
+        if (cloudSubdivisions != _subdivisionsList.value) {
+            _subdivisionsList.value = cloudSubdivisions
+            appContext?.let { LocalWorkspaceStore.saveSubdivisions(it, cloudSubdivisions) }
         }
         val cloudSites = configDoc.decodeWorkspaceSites()
-        if (cloudSites.isNotEmpty()) {
-            val mergedSites = (_sitesList.value + cloudSites).distinct()
-            if (mergedSites != _sitesList.value) {
-                _sitesList.value = mergedSites
-                appContext?.let { LocalWorkspaceStore.saveSites(it, mergedSites) }
-            }
+            .map { it.trim() }
+            .filter { it.isNotBlank() && it !in LocalWorkspaceStore.AUTO_DEFAULT_SUBDIVISIONS }
+            .distinct()
+        if (cloudSites.isNotEmpty() && cloudSites != _sitesList.value) {
+            _sitesList.value = cloudSites
+            appContext?.let { LocalWorkspaceStore.saveSites(it, cloudSites) }
         }
     }
 
@@ -1430,21 +1430,21 @@ class EzhednevnikViewModel(
         }
         viewModelScope.launch {
             siteMembersState.collect { members ->
-                // Sync subdivisions and sites from approved member records configured by Admin
-                val approvedMembers = members.filter { !it.isPendingRole && !it.isRejected && !it.isWorkspaceConfig }
-                val remoteSubdivisions = approvedMembers.map { it.groupName.trim() }
-                    .filter { it.isNotBlank() && it != "Бригада №1 • Монолит и ЖБК" }
-                val mergedSubdivisions = (_subdivisionsList.value + remoteSubdivisions).distinct()
-                if (mergedSubdivisions.size != _subdivisionsList.value.size) {
-                    _subdivisionsList.value = mergedSubdivisions
-                    appContext?.let { LocalWorkspaceStore.saveSubdivisions(it, mergedSubdivisions) }
+                val cleanedSubdivisions = _subdivisionsList.value
+                    .map { it.trim() }
+                    .filter { it.isNotBlank() && it !in LocalWorkspaceStore.AUTO_DEFAULT_SUBDIVISIONS }
+                    .distinct()
+                if (cleanedSubdivisions != _subdivisionsList.value) {
+                    _subdivisionsList.value = cleanedSubdivisions
+                    appContext?.let { LocalWorkspaceStore.saveSubdivisions(it, cleanedSubdivisions) }
                 }
-                val remoteSites = approvedMembers.map { it.effectiveSiteName.trim() }
-                    .filter { it.isNotBlank() && it != CorporateSeedData.DEFAULT_SITE_NAME }
-                val mergedSites = (_sitesList.value + remoteSites).distinct()
-                if (mergedSites.size != _sitesList.value.size) {
-                    _sitesList.value = mergedSites
-                    appContext?.let { LocalWorkspaceStore.saveSites(it, mergedSites) }
+                val cleanedSites = _sitesList.value
+                    .map { it.trim() }
+                    .filter { it.isNotBlank() && it !in LocalWorkspaceStore.AUTO_DEFAULT_SUBDIVISIONS }
+                    .distinct()
+                if (cleanedSites != _sitesList.value) {
+                    _sitesList.value = cleanedSites
+                    appContext?.let { LocalWorkspaceStore.saveSites(it, cleanedSites) }
                 }
 
                 // Извещение для Администратора / Руководителя о новых пользователях, ожидающих подтверждения
@@ -2293,9 +2293,11 @@ class EzhednevnikViewModel(
     ) {
         val cleanOrg = newOrgName.trim().ifBlank { CorporateSeedData.DEFAULT_ORG_NAME }
         val cleanSite = newSiteName.trim().ifBlank { CorporateSeedData.DEFAULT_SITE_NAME }
-        val cleanSubdivisions = newSubdivisions.map { it.trim() }.filter { it.isNotBlank() }.distinct()
-            .ifEmpty { LocalWorkspaceStore.DEFAULT_SUBDIVISIONS }
-        val cleanSites = (newSites.map { it.trim() }.filter { it.isNotBlank() } + cleanSite).distinct()
+        val cleanSubdivisions = newSubdivisions
+            .map { it.trim() }
+            .filter { it.isNotBlank() && it !in LocalWorkspaceStore.AUTO_DEFAULT_SUBDIVISIONS }
+            .distinct()
+        val cleanSites = (newSites.map { it.trim() }.filter { it.isNotBlank() && it !in LocalWorkspaceStore.AUTO_DEFAULT_SUBDIVISIONS } + cleanSite).distinct()
             .ifEmpty { LocalWorkspaceStore.DEFAULT_SITES }
 
         _organizationName.value = cleanOrg
@@ -4454,7 +4456,8 @@ class EzhednevnikViewModel(
         sourceTask: TaskDocument? = null,
         sendToBoardImmediately: Boolean = true,
         convertToTomorrowTaskImmediately: Boolean = false,
-        photoItems: List<String> = emptyList()
+        photoItems: List<String> = emptyList(),
+        checklistItems: List<String> = emptyList()
     ) {
         val actor = activeEmployee.value
         val normalizedBeforePhotos = photoItems.map { raw ->
@@ -4483,6 +4486,7 @@ class EzhednevnikViewModel(
             sourceTaskTitle = sourceTask?.title.orEmpty(),
             photoUri = firstPhotoUri,
             photoItems = normalizedBeforePhotos,
+            checklistItems = checklistItems,
             createdAtText = nowText()
         )
         val updatedList = listOf(newEntry) + _defectJournal.value
@@ -4495,7 +4499,7 @@ class EzhednevnikViewModel(
             details = "Зафиксирован дефект [${newEntry.equipmentNode}]: ${newEntry.title}"
         )
         when {
-            convertToTomorrowTaskImmediately -> {
+            convertToTomorrowTaskImmediately && actor.role.isAdminOrHead -> {
                 convertDefectToTomorrowTask(newEntry, actor)
             }
             sendToBoardImmediately -> {
@@ -4531,6 +4535,10 @@ class EzhednevnikViewModel(
         defect: EquipmentDefectEntry,
         targetAssignee: CorporateEmployee = activeEmployee.value
     ) {
+        if (!activeEmployee.value.role.isAdminOrHead) {
+            _bannerMessage.value = "Определять дефекты в план работ и назначать исполнителя может только Администратор"
+            return
+        }
         val tomorrowEpochDay = _currentEpochDay.value + 1L
         val draft = defect.toScheduledTaskDraft(
             targetEpochDay = tomorrowEpochDay,
@@ -4660,6 +4668,10 @@ class EzhednevnikViewModel(
     }
 
     fun markEquipmentDefectResolved(defectId: String) {
+        if (!activeEmployee.value.role.isAdminOrHead) {
+            _bannerMessage.value = "Закрытие дефекта из журнала напрямую доступно только Администратору"
+            return
+        }
         val updatedList = _defectJournal.value.map { entry ->
             if (entry.id == defectId) entry.copy(status = EquipmentDefectStatus.RESOLVED) else entry
         }
@@ -4668,6 +4680,10 @@ class EzhednevnikViewModel(
     }
 
     fun deleteEquipmentDefect(defectId: String) {
+        if (!activeEmployee.value.role.isAdminOrHead) {
+            _bannerMessage.value = "Удаление записей дефектов доступно только Администратору"
+            return
+        }
         val updatedList = _defectJournal.value.filterNot { it.id == defectId }
         persistDefectJournal(updatedList)
         _bannerMessage.value = "Запись дефекта удалена из журнала"

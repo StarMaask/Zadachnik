@@ -455,7 +455,7 @@ fun MainFeatureScreen(
                         }
                     },
                     actions = {
-                        if (currentTab == MainNavDestination.TODAY || currentTab == MainNavDestination.TASK_BOARD) {
+                        if (currentTab == MainNavDestination.TODAY) {
                             Surface(
                                 shape = CircleShape,
                                 color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
@@ -1213,6 +1213,7 @@ fun MainFeatureScreen(
             initialDueDateEpochDay = createDialogTargetEpochDay,
             existingTasks = roleVisibleTasks,
             defaultSiteName = activeEmployee.siteName.ifBlank { siteName },
+            availableSites = sitesList,
             onDismiss = { showCreateTaskDialog = false },
             onCreate = { draft ->
                 viewModel.createNewTask(draft)
@@ -1270,8 +1271,9 @@ fun MainFeatureScreen(
             hasCloudPhotoSyncError = task.id in failedPhotoSyncTaskIds,
             onRetryCloudSync = { viewModel.retryOrHydrateTaskPhotos(task.id) },
             onRequestCloudPhotosHydration = { viewModel.hydrateTaskPhotosFromCloud(task) },
+            availableSites = sitesList,
             onUpdatePhotoStage = { photoId, stage -> viewModel.updateTaskPhotoStageTag(task, photoId, stage) },
-            onReportEquipmentDefect = { node, srv, title, desc, zip, prio, sendToBoard, photoItems ->
+            onReportEquipmentDefect = { node, srv, title, desc, zip, prio, sendToBoard, photoItems, checklistItems ->
                 viewModel.addEquipmentDefect(
                     equipmentNode = node,
                     serviceTag = srv,
@@ -1281,7 +1283,8 @@ fun MainFeatureScreen(
                     priority = prio,
                     sourceTask = task,
                     sendToBoardImmediately = sendToBoard,
-                    photoItems = photoItems
+                    photoItems = photoItems,
+                    checklistItems = checklistItems
                 )
             }
         )
@@ -1292,6 +1295,7 @@ fun MainFeatureScreen(
             defects = defectJournal,
             currentUser = activeEmployee,
             employees = availableEmployees,
+            availableSites = sitesList,
             onCreateDefectClick = { showQuickAddDefectDialog = true },
             onSendDefectToTaskBoard = { defect ->
                 viewModel.sendDefectToTaskBoard(defect)
@@ -1309,8 +1313,9 @@ fun MainFeatureScreen(
         com.example.ui.components.QuickReportDefectDialog(
             currentUser = activeEmployee,
             sourceTask = null,
+            availableSites = sitesList,
             onDismiss = { showQuickAddDefectDialog = false },
-            onSaveDefect = { node, srv, title, desc, zip, prio, sendToBoard, photoItems ->
+            onSaveDefect = { node, srv, title, desc, zip, prio, sendToBoard, photoItems, checklistItems ->
                 viewModel.addEquipmentDefect(
                     equipmentNode = node,
                     serviceTag = srv,
@@ -1320,7 +1325,8 @@ fun MainFeatureScreen(
                     priority = prio,
                     sourceTask = null,
                     sendToBoardImmediately = sendToBoard,
-                    photoItems = photoItems
+                    photoItems = photoItems,
+                    checklistItems = checklistItems
                 )
                 showQuickAddDefectDialog = false
                 if (sendToBoard && !showDefectJournalDialog) {
@@ -1339,6 +1345,7 @@ fun MainFeatureScreen(
             initialDueDateEpochDay = editing.dueDateEpochDay,
             editingTask = editing,
             defaultSiteName = activeEmployee.siteName.ifBlank { siteName },
+            availableSites = sitesList,
             onDismiss = { taskBeingEdited = null },
             onCreate = { draft ->
                 viewModel.updateTaskDetails(editing, draft)

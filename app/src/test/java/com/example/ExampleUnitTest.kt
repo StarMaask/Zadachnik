@@ -2846,15 +2846,31 @@ class ExampleUnitTest {
         assertEquals(TaskPriority.HIGH, defect.priorityEnum)
 
         val tomorrowDay = CorporateSeedData.BASE_EPOCH_DAY + 1L
-        val draft = defect.toScheduledTaskDraft(
+        val draftWithoutChecklist = defect.toScheduledTaskDraft(
             targetEpochDay = tomorrowDay,
             assignee = worker,
             siteName = worker.siteName
         )
-        assertEquals(tomorrowDay, draft.dueDateEpochDay)
-        assertTrue(draft.title.contains("ШУ-3 • Клеммник X4"))
-        assertTrue(draft.description.contains("Клемма WAGO 2.5 мм²"))
-        assertTrue(draft.subtasks.any { it.contains("Подготовить ЗИП") })
+        assertEquals(tomorrowDay, draftWithoutChecklist.dueDateEpochDay)
+        assertTrue(draftWithoutChecklist.title.contains("ШУ-3 • Клеммник X4"))
+        assertTrue(draftWithoutChecklist.description.contains("Клемма WAGO 2.5 мм²"))
+        assertTrue(draftWithoutChecklist.subtasks.isEmpty())
+
+        val userChecklistItem = com.example.data.model.SubtaskItem(
+            id = "def_sub_1",
+            title = "Заменить клемму WAGO 2.5 мм²",
+            isDone = false,
+            targetVolume = 2.0,
+            completedVolume = 0.0,
+            unit = "шт"
+        ).encode()
+        val defectWithChecklist = defect.copy(checklistItems = listOf(userChecklistItem))
+        val draftWithChecklist = defectWithChecklist.toTaskBoardDraft(
+            targetEpochDay = tomorrowDay,
+            overrideSiteName = worker.siteName
+        )
+        assertEquals(1, draftWithChecklist.subtasks.size)
+        assertEquals("Заменить клемму WAGO 2.5 мм²", defectWithChecklist.decodedChecklist().first().title)
     }
 
     @Test

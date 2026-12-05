@@ -277,6 +277,7 @@ fun CreateTaskDialog(
     initialDueDateEpochDay: Long = currentEpochDay,
     editingTask: TaskDocument? = null,
     defaultSiteName: String = activeEmployee.siteName,
+    availableSites: List<String> = emptyList(),
     onDismiss: () -> Unit,
     onCreate: (TaskDraft) -> Unit
 ) {
@@ -401,25 +402,38 @@ fun CreateTaskDialog(
     }
     var applyToFutureSeries by remember(editTaskId) { mutableStateOf(false) }
     var geoLocation by remember(editTaskId) { mutableStateOf(initialValues.geoLocation) }
-    var placeOnTaskBoard by remember(editTaskId) {
-        mutableStateOf(if (isEditMode) editingTask?.isTaskBoardItem == true else true)
+    var placeOnTaskBoard by remember(editTaskId, activeEmployee.role) {
+        mutableStateOf(
+            if (isEditMode) {
+                editingTask?.isTaskBoardItem == true
+            } else {
+                true
+            }
+        )
     }
-    val boardSectionOptions = remember(activeEmployee, availableEmployees) {
-        (listOf(
-            activeEmployee.groupName,
-            activeEmployee.siteName,
-            "УЭСАиТМ",
-            "ОГЭ",
-            "ОГМ",
-            "ОЭН"
-        ) + availableEmployees.map { it.groupName })
+    val boardSectionOptions = remember(availableSites, activeEmployee.siteName, defaultSiteName) {
+        val cleaned = availableSites
             .map { it.trim() }
-            .filter { it.isNotBlank() }
+            .filter { it.isNotBlank() && it !in com.example.data.local.LocalWorkspaceStore.AUTO_DEFAULT_SUBDIVISIONS }
             .distinct()
+        cleaned.ifEmpty {
+            val fallbackSite = activeEmployee.siteName.trim()
+                .takeIf { it.isNotBlank() && it !in com.example.data.local.LocalWorkspaceStore.AUTO_DEFAULT_SUBDIVISIONS }
+                ?: defaultSiteName.trim()
+                    .takeIf { it.isNotBlank() && it !in com.example.data.local.LocalWorkspaceStore.AUTO_DEFAULT_SUBDIVISIONS }
+                ?: "УЭСАиТМ"
+            listOf(fallbackSite)
+        }
     }
-    var targetBoardSubdivision by remember(editTaskId, activeEmployee) {
-        val initialSub = editingTask?.groupName?.takeIf { it.isNotBlank() }
-            ?: activeEmployee.groupName.ifBlank { activeEmployee.siteName }.ifBlank { "УЭСАиТМ" }
+    var targetBoardSubdivision by remember(editTaskId, activeEmployee, boardSectionOptions) {
+        val initialSub = editingTask?.groupName?.trim()
+            ?.takeIf { it.isNotBlank() && it !in com.example.data.local.LocalWorkspaceStore.AUTO_DEFAULT_SUBDIVISIONS }
+            ?: boardSectionOptions.firstOrNull {
+                it.equals(activeEmployee.siteName, ignoreCase = true) ||
+                    it.equals(activeEmployee.groupName, ignoreCase = true)
+            }
+            ?: boardSectionOptions.firstOrNull()
+            ?: "УЭСАиТМ"
         mutableStateOf(initialSub)
     }
     var showMoreOptions by remember(editTaskId) { mutableStateOf(initialValues.showMoreOptions) }
@@ -791,36 +805,38 @@ fun CreateTaskDialog(
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    FilterChip(
-                                        selected = placeOnTaskBoard,
-                                        onClick = { placeOnTaskBoard = true },
-                                        label = {
-                                            Text(
-                                                text = "На Доску заданий участка (по умолчанию)",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                        },
-                                        modifier = Modifier.testTag("mode_send_to_task_board_chip")
-                                    )
-                                    FilterChip(
-                                        selected = !placeOnTaskBoard,
-                                        onClick = { placeOnTaskBoard = false },
-                                        label = {
-                                            Text(
-                                                text = "В план работ исполнителю",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                        },
-                                        modifier = Modifier.testTag("mode_assign_direct_executor_chip")
-                                    )
+                                if (activeEmployee.role.isAdminOrHead) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        FilterChip(
+                                            selected = placeOnTaskBoard,
+                                            onClick = { placeOnTaskBoard = true },
+                                            label = {
+                                                Text(
+                                                    text = "На Доску заданий участка (по умолчанию)",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            },
+                                            modifier = Modifier.testTag("mode_send_to_task_board_chip")
+                                        )
+                                        FilterChip(
+                                            selected = !placeOnTaskBoard,
+                                            onClick = { placeOnTaskBoard = false },
+                                            label = {
+                                                Text(
+                                                    text = "В план работ исполнителю",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            },
+                                            modifier = Modifier.testTag("mode_assign_direct_executor_chip")
+                                        )
+                                    }
                                 }
 
                                 if (placeOnTaskBoard) {
@@ -832,33 +848,59 @@ fun CreateTaskDialog(
                                             .padding(10.dp),
                                         verticalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
-                                        Text(
-                                            text = "Участок / служба (кто видит задание на Доске):",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .horizontalScroll(rememberScrollState()),
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            boardSectionOptions.forEach { sec ->
-                                                FilterChip(
-                                                    selected = targetBoardSubdivision.equals(sec, ignoreCase = true),
-                                                    onClick = { targetBoardSubdivision = sec },
-                                                    label = {
-                                                        Text(
-                                                            text = sec,
-                                                            style = MaterialTheme.typography.labelSmall
-                                                        )
-                                                    }
+                                        if (boardSectionOptions.size > 1) {
+                                            Text(
+                                                text = "Участок / служба (кто видит задание на Доске):",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .horizontalScroll(rememberScrollState()),
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                boardSectionOptions.forEach { sec ->
+                                                    FilterChip(
+                                                        selected = targetBoardSubdivision.equals(sec, ignoreCase = true),
+                                                        onClick = { targetBoardSubdivision = sec },
+                                                        label = {
+                                                            Text(
+                                                                text = sec,
+                                                                style = MaterialTheme.typography.labelSmall
+                                                            )
+                                                        }
+                                                    )
+                                                }
+                                            }
+                                        } else {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Text(
+                                                    text = "Доска заданий участка:",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.primary
                                                 )
+                                                Surface(
+                                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
+                                                    shape = RoundedCornerShape(8.dp)
+                                                ) {
+                                                    Text(
+                                                        text = targetBoardSubdivision,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.ExtraBold,
+                                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                                    )
+                                                }
                                             }
                                         }
                                         Text(
-                                            text = "Задание попадёт во вкладку «Доска заданий». Любой сотрудник участка ($targetBoardSubdivision) сможет сам выбрать его и начать выполнение, а Администратор — определить в план работ.",
+                                            text = "Задание попадёт во вкладку «Доска заданий». Любой сотрудник участка ($targetBoardSubdivision) сможет сам выбрать его и начать выполнение.",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )

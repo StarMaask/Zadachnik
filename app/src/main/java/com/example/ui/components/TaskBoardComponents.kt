@@ -119,195 +119,168 @@ fun TaskBoardContent(
         )
     }
 
-    val filterOptions = remember(availableSites, availableSubdivisions, activeEmployee, isAdminOrHead) {
-        buildList {
-            if (isAdminOrHead) {
-                add("ВСЕ_УЧАСТКИ")
+    val actualConfiguredSites = remember(availableSites, activeEmployee) {
+        availableSites
+            .map { it.trim() }
+            .filter { it.isNotBlank() && it !in com.example.data.local.LocalWorkspaceStore.AUTO_DEFAULT_SUBDIVISIONS }
+            .distinct()
+            .ifEmpty {
+                listOf(
+                    activeEmployee.siteName.trim()
+                        .takeIf { it.isNotBlank() && it !in com.example.data.local.LocalWorkspaceStore.AUTO_DEFAULT_SUBDIVISIONS }
+                        ?: "УЭСАиТМ"
+                )
             }
-            add("МОЙ_УЧАСТОК")
-            val extraTokens = (availableSubdivisions + availableSites + listOf("УЭСАиТМ", "ОГЭ", "ОГМ", "ОЭН"))
-                .map { it.trim() }
-                .filter { it.isNotBlank() }
-                .distinct()
-            addAll(extraTokens)
-        }.distinct()
     }
 
-    val visibleBoardTasks = remember(allOpenBoardTasks, selectedSiteFilter, activeEmployee, allEmployees) {
+    val filterOptions = remember(actualConfiguredSites, isAdminOrHead) {
+        if (!isAdminOrHead || actualConfiguredSites.size <= 1) {
+            emptyList()
+        } else {
+            buildList {
+                add("ВСЕ_УЧАСТКИ")
+                add("МОЙ_УЧАСТОК")
+                addAll(actualConfiguredSites)
+            }.distinct()
+        }
+    }
+
+    val visibleBoardTasks = remember(allOpenBoardTasks, selectedSiteFilter, activeEmployee, allEmployees, isAdminOrHead) {
         allOpenBoardTasks.filter { task ->
-            when (selectedSiteFilter) {
-                "ВСЕ_УЧАСТКИ" -> true
-                "МОЙ_УЧАСТОК" -> task.isAvailableOnBoardForEmployee(activeEmployee, allEmployees)
-                else -> {
-                    val label = task.boardTargetSiteLabel
-                    val loc = task.geoLocation.orEmpty()
-                    val grp = task.groupName
-                    label.contains(selectedSiteFilter, ignoreCase = true) ||
-                        loc.contains(selectedSiteFilter, ignoreCase = true) ||
-                        grp.contains(selectedSiteFilter, ignoreCase = true) ||
-                        task.visibleTags.any { it.equals(selectedSiteFilter, ignoreCase = true) }
+            if (!isAdminOrHead) {
+                task.isAvailableOnBoardForEmployee(activeEmployee, allEmployees)
+            } else {
+                when (selectedSiteFilter) {
+                    "ВСЕ_УЧАСТКИ" -> true
+                    "МОЙ_УЧАСТОК" -> task.isAvailableOnBoardForEmployee(activeEmployee, allEmployees)
+                    else -> {
+                        val label = task.boardTargetSiteLabel
+                        val loc = task.geoLocation.orEmpty()
+                        val grp = task.groupName
+                        label.contains(selectedSiteFilter, ignoreCase = true) ||
+                            loc.contains(selectedSiteFilter, ignoreCase = true) ||
+                            grp.contains(selectedSiteFilter, ignoreCase = true) ||
+                            task.visibleTags.any { it.equals(selectedSiteFilter, ignoreCase = true) }
+                    }
                 }
             }
         }
     }
 
-    val userSiteDisplay = remember(activeEmployee) {
-        val site = activeEmployee.siteName.trim()
-        val grp = activeEmployee.groupName.trim()
-        when {
-            site.isNotBlank() && grp.isNotBlank() && !site.equals(grp, ignoreCase = true) -> "$site • $grp"
-            grp.isNotBlank() -> grp
-            site.isNotBlank() -> site
-            else -> "УЭСАиТМ"
-        }
+    val userSiteDisplay = remember(activeEmployee, actualConfiguredSites) {
+        activeEmployee.siteName.trim()
+            .takeIf { it.isNotBlank() && it !in com.example.data.local.LocalWorkspaceStore.AUTO_DEFAULT_SUBDIVISIONS }
+            ?: actualConfiguredSites.firstOrNull()
+            ?: "УЭСАиТМ"
     }
 
     Column(
         modifier = modifier
             .fillMaxSize()
-            .padding(horizontal = 14.dp, vertical = 10.dp)
+            .padding(horizontal = 14.dp, vertical = 8.dp)
             .testTag("task_board_screen"),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // Верхняя информационная карточка Доски заданий
+        // Компактная плашка Доски заданий без избыточного текста и без дублирующей кнопки «Отправить задание»
         Surface(
-            shape = RoundedCornerShape(18.dp),
+            shape = RoundedCornerShape(14.dp),
             color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, Color(0xFF0284C7).copy(alpha = 0.35f)),
-            tonalElevation = 2.dp,
+            border = BorderStroke(1.dp, Color(0xFF0284C7).copy(alpha = 0.3f)),
+            tonalElevation = 1.dp,
             modifier = Modifier.fillMaxWidth()
         ) {
-            Column(
-                modifier = Modifier.padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.Top
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
                 ) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.weight(1f)
+                    Surface(
+                        color = Color(0xFFE0F2FE),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, Color(0xFF7DD3FC))
                     ) {
-                        Surface(
-                            color = Color(0xFFE0F2FE),
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, Color(0xFF7DD3FC))
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Assignment,
-                                contentDescription = null,
-                                tint = Color(0xFF0284C7),
-                                modifier = Modifier.padding(10.dp)
-                            )
-                        }
-                        Column {
-                            Text(
-                                text = "Доска заданий участка",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.ExtraBold
-                            )
-                            Text(
-                                text = "Ваш участок: $userSiteDisplay • Доступно заданий: ${visibleBoardTasks.size}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
+                        Icon(
+                            imageVector = Icons.Default.Assignment,
+                            contentDescription = null,
+                            tint = Color(0xFF0284C7),
+                            modifier = Modifier
+                                .padding(7.dp)
+                                .size(18.dp)
+                        )
+                    }
+                    Column {
+                        Text(
+                            text = "Доска заданий (${visibleBoardTasks.size})",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                        Text(
+                            text = "Участок: $userSiteDisplay",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
 
-                Text(
-                    text = if (isAdminOrHead) {
-                        "Все новые задания и зафиксированные дефекты попадают сюда по умолчанию. Сотрудники участка могут сами разбирать задания в работу, а Администратор может определить любое задание в план работ и назначить исполнителя."
-                    } else {
-                        "Выберите любое свободное задание вашего участка ($userSiteDisplay) и нажмите «Взять себе и начать выполнение» — задание сразу перейдёт в ваш список текущих работ."
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                OutlinedButton(
+                    onClick = onOpenDefectJournalClick,
+                    border = BorderStroke(1.dp, Color(0xFFEA580C)),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    modifier = Modifier
+                        .heightIn(min = 36.dp)
+                        .testTag("board_open_defect_journal_button")
                 ) {
-                    Button(
-                        onClick = onCreateBoardTaskClick,
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0284C7)),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 42.dp)
-                            .testTag("board_create_task_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Add,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "Отправить задание",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-
-                    OutlinedButton(
-                        onClick = onOpenDefectJournalClick,
-                        border = BorderStroke(1.dp, Color(0xFFEA580C)),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 42.dp)
-                            .testTag("board_open_defect_journal_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Build,
-                            contentDescription = null,
-                            tint = Color(0xFFEA580C),
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = if (openDefectsCount > 0) "Дефекты ($openDefectsCount)" else "Журнал дефектов",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = Color(0xFFEA580C),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.Default.Build,
+                        contentDescription = null,
+                        tint = Color(0xFFEA580C),
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text(
+                        text = if (openDefectsCount > 0) "Дефекты ($openDefectsCount)" else "Журнал дефектов",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFFEA580C),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }
 
-        // Полоса фильтров по участку / службе
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            filterOptions.forEach { filterKey ->
-                val label = when (filterKey) {
-                    "ВСЕ_УЧАСТКИ" -> "Все участки (${allOpenBoardTasks.size})"
-                    "МОЙ_УЧАСТОК" -> "Мой участок: ${activeEmployee.groupName.ifBlank { activeEmployee.siteName }.ifBlank { "УЭСАиТМ" }}"
-                    else -> filterKey
-                }
-                FilterChip(
-                    selected = selectedSiteFilter == filterKey,
-                    onClick = { selectedSiteFilter = filterKey },
-                    label = {
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.labelSmall
-                        )
+        // Полоса фильтров по участку отображается только Администратору, если настроено более одного участка
+        if (filterOptions.isNotEmpty()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                filterOptions.forEach { filterKey ->
+                    val label = when (filterKey) {
+                        "ВСЕ_УЧАСТКИ" -> "Все участки (${allOpenBoardTasks.size})"
+                        "МОЙ_УЧАСТОК" -> "Мой участок: $userSiteDisplay"
+                        else -> filterKey
                     }
-                )
+                    FilterChip(
+                        selected = selectedSiteFilter == filterKey,
+                        onClick = { selectedSiteFilter = filterKey },
+                        label = {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        }
+                    )
+                }
             }
         }
 

@@ -3054,12 +3054,26 @@ fun OrganizationSettingsDialog(
     var siteName by remember(currentSiteName) { mutableStateOf(currentSiteName) }
 
     val subdivisions = remember(currentSubdivisions) {
-        mutableStateListOf<String>().apply { addAll(currentSubdivisions) }
+        mutableStateListOf<String>().apply {
+            addAll(
+                currentSubdivisions
+                    .map { it.trim() }
+                    .filter { it.isNotBlank() && it !in LocalWorkspaceStore.AUTO_DEFAULT_SUBDIVISIONS }
+                    .distinct()
+            )
+        }
     }
     var newSubdivisionInput by remember { mutableStateOf("") }
 
     val sites = remember(currentSites) {
-        mutableStateListOf<String>().apply { addAll(currentSites) }
+        mutableStateListOf<String>().apply {
+            addAll(
+                currentSites
+                    .map { it.trim() }
+                    .filter { it.isNotBlank() && it !in LocalWorkspaceStore.AUTO_DEFAULT_SUBDIVISIONS }
+                    .distinct()
+            )
+        }
     }
     var newSiteInput by remember { mutableStateOf("") }
 

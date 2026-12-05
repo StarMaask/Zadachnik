@@ -471,6 +471,7 @@ fun TaskDetailDialog(
     hasCloudPhotoSyncError: Boolean = false,
     onRetryCloudSync: () -> Unit = {},
     onRequestCloudPhotosHydration: () -> Unit = {},
+    availableSites: List<String> = emptyList(),
     onUpdatePhotoStage: (photoId: String, stage: com.example.data.model.PhotoReportStage) -> Unit = { _, _ -> },
     onReportEquipmentDefect: (
         equipmentNode: String,
@@ -480,8 +481,9 @@ fun TaskDetailDialog(
         requiredZip: String,
         priority: TaskPriority,
         sendToBoardImmediately: Boolean,
-        photoItems: List<String>
-    ) -> Unit = { _, _, _, _, _, _, _, _ -> }
+        photoItems: List<String>,
+        checklistItems: List<String>
+    ) -> Unit = { _, _, _, _, _, _, _, _, _ -> }
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -512,7 +514,11 @@ fun TaskDetailDialog(
         )
         if (cleanPos.isNotBlank()) "${activeEmployee.shortName} ($cleanPos)" else activeEmployee.shortName
     }
-    val canReassignTask = activeEmployee.role.canAssignToOtherEmployees()
+    val canReassignTask = if (task.isTaskBoardItem) {
+        activeEmployee.role.isAdminOrHead
+    } else {
+        activeEmployee.role.canAssignToOtherEmployees()
+    }
     val canEditThisTask = remember(task, activeEmployee) {
         task.canBeEditedBy(activeEmployee)
     }
@@ -3205,9 +3211,10 @@ fun TaskDetailDialog(
         QuickReportDefectDialog(
             currentUser = activeEmployee,
             sourceTask = task,
+            availableSites = availableSites,
             onDismiss = { showQuickReportDefectDialog = false },
-            onSaveDefect = { node, srv, title, desc, zip, prio, sendToBoard, photos ->
-                onReportEquipmentDefect(node, srv, title, desc, zip, prio, sendToBoard, photos)
+            onSaveDefect = { node, srv, title, desc, zip, prio, sendToBoard, photos, checklist ->
+                onReportEquipmentDefect(node, srv, title, desc, zip, prio, sendToBoard, photos, checklist)
                 showQuickReportDefectDialog = false
             }
         )

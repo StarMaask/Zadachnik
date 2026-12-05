@@ -1108,16 +1108,19 @@ object LocalWorkspaceStore {
                 put("id", entry.id)
                 put("equipmentNode", entry.equipmentNode)
                 put("serviceTag", entry.serviceTag)
+                put("siteName", entry.siteName)
                 put("title", entry.title)
                 put("description", entry.description)
                 put("requiredZip", entry.requiredZip)
                 put("priority", entry.priority)
                 put("status", entry.status.code)
                 put("photoUri", entry.photoUri)
+                put("photoItems", JSONArray(entry.photoItems))
                 put("reportedById", entry.reportedById)
                 put("reportedByName", entry.reportedByName)
                 put("reportedEpochDay", entry.reportedEpochDay)
                 put("createdAtMillis", entry.createdAtMillis)
+                put("createdAtText", entry.createdAtText)
                 put("linkedPlanTaskId", entry.linkedPlanTaskId)
                 put("sourceTaskId", entry.sourceTaskId)
                 put("sourceTaskTitle", entry.sourceTaskTitle)
@@ -1134,21 +1137,26 @@ object LocalWorkspaceStore {
                 for (i in 0 until arr.length()) {
                     val obj = arr.optJSONObject(i) ?: continue
                     val id = obj.optString("id").ifBlank { continue }
+                    if (id.startsWith("def_seed_")) continue
+                    val photoItemsList = jsonArrayToList(obj.optJSONArray("photoItems"))
                     add(
                         com.example.data.model.EquipmentDefectEntry(
                             id = id,
                             equipmentNode = obj.optString("equipmentNode", "Узел оборудования"),
                             serviceTag = obj.optString("serviceTag", "УЭСАиТМ"),
+                            siteName = obj.optString("siteName", "ЛПДС \"Быково\""),
                             title = obj.optString("title", "Замечание по оборудованию"),
                             description = obj.optString("description", ""),
                             requiredZip = obj.optString("requiredZip", ""),
                             priority = obj.optString("priority", com.example.data.model.TaskPriority.MEDIUM.code),
                             status = com.example.data.model.EquipmentDefectStatus.fromCode(obj.optString("status", "OPEN")),
                             photoUri = obj.optString("photoUri", ""),
+                            photoItems = photoItemsList,
                             reportedById = obj.optString("reportedById", ""),
                             reportedByName = obj.optString("reportedByName", ""),
                             reportedEpochDay = obj.optLong("reportedEpochDay", CorporateSeedData.BASE_EPOCH_DAY),
                             createdAtMillis = obj.optLong("createdAtMillis", System.currentTimeMillis()),
+                            createdAtText = obj.optString("createdAtText", ""),
                             linkedPlanTaskId = obj.optString("linkedPlanTaskId", ""),
                             sourceTaskId = obj.optString("sourceTaskId", ""),
                             sourceTaskTitle = obj.optString("sourceTaskTitle", "")
@@ -1162,7 +1170,8 @@ object LocalWorkspaceStore {
     }
 
     fun saveDefectJournal(context: Context, entries: List<com.example.data.model.EquipmentDefectEntry>) {
-        val json = serializeDefectJournalToJson(entries)
+        val cleaned = entries.filterNot { it.id.startsWith("def_seed_") }
+        val json = serializeDefectJournalToJson(cleaned)
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putString(KEY_DEFECT_JOURNAL, json)
@@ -1171,61 +1180,15 @@ object LocalWorkspaceStore {
 
     fun loadDefectJournal(context: Context): List<com.example.data.model.EquipmentDefectEntry> {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val raw = prefs.getString(KEY_DEFECT_JOURNAL, null)
-        if (raw == null) {
-            val seeded = buildDefaultSeedDefects()
-            saveDefectJournal(context, seeded)
-            return seeded
+        val raw = prefs.getString(KEY_DEFECT_JOURNAL, null) ?: return emptyList()
+        val parsed = deserializeDefectJournalFromJson(raw)
+        if (raw.contains("def_seed_")) {
+            saveDefectJournal(context, parsed)
         }
-        return deserializeDefectJournalFromJson(raw)
+        return parsed
     }
 
-    fun buildDefaultSeedDefects(baseEpochDay: Long = CorporateSeedData.BASE_EPOCH_DAY): List<com.example.data.model.EquipmentDefectEntry> {
-        val now = System.currentTimeMillis()
-        return listOf(
-            com.example.data.model.EquipmentDefectEntry(
-                id = "def_seed_shu3_terminal",
-                equipmentNode = "ШУ-3 • Клеммник X4 (цепь 24В)",
-                serviceTag = "УЭСАиТМ",
-                title = "Ослабление винтового зажима и потемнение кембрика на клемме X4:12",
-                description = "При плановом осмотре шкафа управления ШУ-3 выявлен локальный нагрев клеммы питания датчика давления. Требуется переобжим НШВИ и замена клеммной секции.",
-                requiredZip = "Клемма проходная WAGO/Phoenix 2.5 мм² — 2 шт., наконечник НШВИ 1.5 — 4 шт., термоусадка с маркировкой X4:12",
-                priority = com.example.data.model.TaskPriority.HIGH.code,
-                status = com.example.data.model.EquipmentDefectStatus.OPEN,
-                reportedById = "emp_worker_1",
-                reportedByName = "Морозов А.В.",
-                reportedEpochDay = baseEpochDay,
-                createdAtMillis = now - 3_600_000L
-            ),
-            com.example.data.model.EquipmentDefectEntry(
-                id = "def_seed_metran150_gasket",
-                equipmentNode = "Датчик Метран-150 • Линия приёма МНА-2",
-                serviceTag = "УЭСАиТМ",
-                title = "Нарушение герметичности кабельного ввода М20х1.5 на корпусе датчика",
-                description = "Уплотнительное кольцо кабельного ввода потеряло эластичность, есть риск попадания влаги в клеммную коробку датчика давления.",
-                requiredZip = "Кабельный ввод взрывозащищённый М20х1.5 Ex d — 1 шт., фторопластовая прокладка — 2 шт.",
-                priority = com.example.data.model.TaskPriority.MEDIUM.code,
-                status = com.example.data.model.EquipmentDefectStatus.OPEN,
-                reportedById = "emp_itr_1",
-                reportedByName = "Соколов И.Н.",
-                reportedEpochDay = baseEpochDay,
-                createdAtMillis = now - 7_200_000L
-            ),
-            com.example.data.model.EquipmentDefectEntry(
-                id = "def_seed_mna2_vibration",
-                equipmentNode = "МНА-2 • Передний подшипниковый узел",
-                serviceTag = "ОГМ",
-                title = "Подтекание масла по сальниковому уплотнению крышки подшипника",
-                description = "Наблюдается капельное запотевание корпуса подшипникового узла после 6 часов работы под нагрузкой.",
-                requiredZip = "Манжета армированная ГОСТ 8752 — 1 шт., паронит ПОН-Б 1.5 мм, герметик маслостойкий",
-                priority = com.example.data.model.TaskPriority.HIGH.code,
-                status = com.example.data.model.EquipmentDefectStatus.OPEN,
-                reportedById = "emp_worker_2",
-                reportedByName = "Кузнецов Д.С.",
-                reportedEpochDay = baseEpochDay,
-                createdAtMillis = now - 10_800_000L
-            )
-        )
-    }
+    fun buildDefaultSeedDefects(baseEpochDay: Long = CorporateSeedData.BASE_EPOCH_DAY): List<com.example.data.model.EquipmentDefectEntry> =
+        emptyList()
 }
 

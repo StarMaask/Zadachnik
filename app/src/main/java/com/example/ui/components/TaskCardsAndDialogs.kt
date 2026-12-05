@@ -479,8 +479,9 @@ fun TaskDetailDialog(
         description: String,
         requiredZip: String,
         priority: TaskPriority,
-        convertToTomorrowTaskImmediately: Boolean
-    ) -> Unit = { _, _, _, _, _, _, _ -> }
+        sendToBoardImmediately: Boolean,
+        photoItems: List<String>
+    ) -> Unit = { _, _, _, _, _, _, _, _ -> }
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -590,7 +591,16 @@ fun TaskDetailDialog(
     var pendingCameraFilePath by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedPhotoForPreview by remember { mutableStateOf<PhotoReportItem?>(null) }
     var launchNextBurstShot by remember { mutableStateOf<(() -> Unit)?>(null) }
-    var selectedCaptureStage by remember { mutableStateOf(com.example.data.model.PhotoReportStage.GENERAL) }
+    val defaultCaptureStage = remember(task.id, task.photoItems.size) {
+        val decoded = task.decodedPhotos()
+        val hasBefore = decoded.any { it.detectedStage == com.example.data.model.PhotoReportStage.BEFORE }
+        when {
+            hasBefore -> com.example.data.model.PhotoReportStage.AFTER
+            task.isDefectEliminationTask && decoded.isEmpty() -> com.example.data.model.PhotoReportStage.BEFORE
+            else -> com.example.data.model.PhotoReportStage.GENERAL
+        }
+    }
+    var selectedCaptureStage by remember(defaultCaptureStage) { mutableStateOf(defaultCaptureStage) }
     var showBeforeAfterDialog by remember { mutableStateOf(false) }
     var showQuickReportDefectDialog by remember { mutableStateOf(false) }
 
@@ -1997,6 +2007,397 @@ fun TaskDetailDialog(
                             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                         }
 
+                        // Блок наглядного отображения «Фото ДО и Фото ПОСЛЕ устранения» с повторным фотографированием
+                        val beforePhotoItem = remember(photos) {
+                            photos.firstOrNull { it.detectedStage == com.example.data.model.PhotoReportStage.BEFORE }
+                        }
+                        val afterPhotoItem = remember(photos, beforePhotoItem) {
+                            photos.lastOrNull {
+                                it.id != beforePhotoItem?.id &&
+                                    it.detectedStage == com.example.data.model.PhotoReportStage.AFTER
+                            }
+                        }
+                        if (task.isDefectEliminationTask || beforePhotoItem != null || afterPhotoItem != null) {
+                            val triggerAfterCamera: () -> Unit = {
+                                selectedCaptureStage = com.example.data.model.PhotoReportStage.AFTER
+                                val hasCamPerm = ContextCompat.checkSelfPermission(
+                                    context,
+                                    Manifest.permission.CAMERA
+                                ) == PackageManager.PERMISSION_GRANTED
+                                if (hasCamPerm) {
+                                    openNativeCamera()
+                                } else {
+                                    cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                                }
+                            }
+                            val triggerBeforeCamera: () -> Unit = {
+                                selectedCaptureStage = com.example.data.model.PhotoReportStage.BEFORE
+                                val hasCamPerm = ContextCompat.checkSelfPermission(
+                                    context,
+                                    Manifest.permission.CAMERA
+                                ) == PackageManager.PERMISSION_GRANTED
+                                if (hasCamPerm) {
+                                    openNativeCamera()
+                                } else {
+                                    cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                                }
+                            }
+
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                                border = BorderStroke(
+                                    width = 1.2.dp,
+                                    color = if (beforePhotoItem != null && afterPhotoItem != null) {
+                                        Color(0xFF16A34A).copy(alpha = 0.55f)
+                                    } else {
+                                        Color(0xFFD97706).copy(alpha = 0.55f)
+                                    }
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("task_before_after_inline_card")
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "Отчёт по устранению: Фото ДО и ПОСЛЕ",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.ExtraBold
+                                        )
+                                        Surface(
+                                            color = if (beforePhotoItem != null && afterPhotoItem != null) {
+                                                Color(0xFFDCFCE7)
+                                            } else {
+                                                Color(0xFFFEF3C7)
+                                            },
+                                            shape = RoundedCornerShape(8.dp)
+                                        ) {
+                                            Text(
+                                                text = if (beforePhotoItem != null && afterPhotoItem != null) {
+                                                    "ДО и ПОСЛЕ готовы ✓"
+                                                } else {
+                                                    "Снимите фото ПОСЛЕ"
+                                                },
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (beforePhotoItem != null && afterPhotoItem != null) {
+                                                    Color(0xFF15803D)
+                                                } else {
+                                                    Color(0xFFB45309)
+                                                },
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                            )
+                                        }
+                                    }
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        // ЛЕВАЯ КОЛОНКА — ФОТО ДО УСТРАНЕНИЯ
+                                        Surface(
+                                            shape = RoundedCornerShape(14.dp),
+                                            color = MaterialTheme.colorScheme.surface,
+                                            border = BorderStroke(1.dp, Color(0xFFD97706).copy(alpha = 0.45f)),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("inline_before_photo_slot")
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(8.dp),
+                                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Surface(
+                                                    color = Color(0xFFD97706),
+                                                    shape = RoundedCornerShape(6.dp)
+                                                ) {
+                                                    Text(
+                                                        text = "ФОТО ДО УСТРАНЕНИЯ",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.ExtraBold,
+                                                        color = Color.White,
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                    )
+                                                }
+
+                                                if (beforePhotoItem != null) {
+                                                    val beforeBmp = remember(
+                                                        beforePhotoItem.id,
+                                                        beforePhotoItem.uriString,
+                                                        cloudPhotoCacheVersion
+                                                    ) {
+                                                        PhotoCaptureUtils.loadBitmapFromUriOrPath(
+                                                            uriOrPath = beforePhotoItem.uriString,
+                                                            fallbackComment = beforePhotoItem.comment,
+                                                            fallbackAuthor = beforePhotoItem.authorName,
+                                                            fallbackTime = beforePhotoItem.capturedAtText,
+                                                            fallbackGps = beforePhotoItem.gpsCoords,
+                                                            fallbackTaskTitle = task.title,
+                                                            context = context,
+                                                            photoId = beforePhotoItem.id
+                                                        )
+                                                    }
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .height(126.dp)
+                                                            .clip(RoundedCornerShape(10.dp))
+                                                            .background(softFieldBg)
+                                                            .clickable { selectedPhotoForPreview = beforePhotoItem }
+                                                    ) {
+                                                        if (beforeBmp != null) {
+                                                            Image(
+                                                                bitmap = beforeBmp.asImageBitmap(),
+                                                                contentDescription = "Фото ДО устранения",
+                                                                contentScale = ContentScale.Crop,
+                                                                modifier = Modifier.fillMaxSize()
+                                                            )
+                                                        } else {
+                                                            Box(
+                                                                modifier = Modifier.fillMaxSize(),
+                                                                contentAlignment = Alignment.Center
+                                                            ) {
+                                                                Icon(
+                                                                    imageVector = Icons.Default.PhotoCamera,
+                                                                    contentDescription = null,
+                                                                    tint = Color(0xFFD97706)
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                    Text(
+                                                        text = beforePhotoItem.comment.ifBlank { "[ДО] Фиксация дефекта" },
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        maxLines = 2,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    Text(
+                                                        text = "${beforePhotoItem.authorName} • ${beforePhotoItem.capturedAtText}",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                } else {
+                                                    Column(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .heightIn(min = 126.dp)
+                                                            .padding(4.dp),
+                                                        verticalArrangement = Arrangement.Center,
+                                                        horizontalAlignment = Alignment.CenterHorizontally
+                                                    ) {
+                                                        Text(
+                                                            text = "Фото дефекта [ДО] не приложено",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            textAlign = TextAlign.Center
+                                                        )
+                                                        if (isEditableTask) {
+                                                            Spacer(modifier = Modifier.height(6.dp))
+                                                            OutlinedButton(
+                                                                onClick = triggerBeforeCamera,
+                                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                                                modifier = Modifier.fillMaxWidth()
+                                                            ) {
+                                                                Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(14.dp))
+                                                                Spacer(modifier = Modifier.width(4.dp))
+                                                                Text("Снять ДО", style = MaterialTheme.typography.labelSmall)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        // ПРАВАЯ КОЛОНКА — ФОТО ПОСЛЕ УСТРАНЕНИЯ (ПОВТОРНОЕ ФОТОГРАФИРОВАНИЕ)
+                                        Surface(
+                                            shape = RoundedCornerShape(14.dp),
+                                            color = MaterialTheme.colorScheme.surface,
+                                            border = BorderStroke(1.dp, Color(0xFF16A34A).copy(alpha = 0.5f)),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("inline_after_photo_slot")
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(8.dp),
+                                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Surface(
+                                                    color = Color(0xFF16A34A),
+                                                    shape = RoundedCornerShape(6.dp)
+                                                ) {
+                                                    Text(
+                                                        text = "ФОТО ПОСЛЕ УСТРАНЕНИЯ",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.ExtraBold,
+                                                        color = Color.White,
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                    )
+                                                }
+
+                                                if (afterPhotoItem != null) {
+                                                    val afterBmp = remember(
+                                                        afterPhotoItem.id,
+                                                        afterPhotoItem.uriString,
+                                                        cloudPhotoCacheVersion
+                                                    ) {
+                                                        PhotoCaptureUtils.loadBitmapFromUriOrPath(
+                                                            uriOrPath = afterPhotoItem.uriString,
+                                                            fallbackComment = afterPhotoItem.comment,
+                                                            fallbackAuthor = afterPhotoItem.authorName,
+                                                            fallbackTime = afterPhotoItem.capturedAtText,
+                                                            fallbackGps = afterPhotoItem.gpsCoords,
+                                                            fallbackTaskTitle = task.title,
+                                                            context = context,
+                                                            photoId = afterPhotoItem.id
+                                                        )
+                                                    }
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .height(126.dp)
+                                                            .clip(RoundedCornerShape(10.dp))
+                                                            .background(softFieldBg)
+                                                            .clickable { selectedPhotoForPreview = afterPhotoItem }
+                                                    ) {
+                                                        if (afterBmp != null) {
+                                                            Image(
+                                                                bitmap = afterBmp.asImageBitmap(),
+                                                                contentDescription = "Фото ПОСЛЕ устранения",
+                                                                contentScale = ContentScale.Crop,
+                                                                modifier = Modifier.fillMaxSize()
+                                                            )
+                                                        } else {
+                                                            Box(
+                                                                modifier = Modifier.fillMaxSize(),
+                                                                contentAlignment = Alignment.Center
+                                                            ) {
+                                                                Icon(
+                                                                    imageVector = Icons.Default.PhotoCamera,
+                                                                    contentDescription = null,
+                                                                    tint = Color(0xFF16A34A)
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                    Text(
+                                                        text = afterPhotoItem.comment.ifBlank { "[ПОСЛЕ] Устранение дефекта" },
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        maxLines = 2,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    Text(
+                                                        text = "${afterPhotoItem.authorName} • ${afterPhotoItem.capturedAtText}",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    if (isEditableTask) {
+                                                        OutlinedButton(
+                                                            onClick = triggerAfterCamera,
+                                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .heightIn(min = 34.dp)
+                                                                .testTag("retake_after_photo_button")
+                                                        ) {
+                                                            Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(13.dp))
+                                                            Spacer(modifier = Modifier.width(4.dp))
+                                                            Text("Ещё фото ПОСЛЕ", style = MaterialTheme.typography.labelSmall)
+                                                        }
+                                                    }
+                                                } else {
+                                                    Column(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .heightIn(min = 126.dp)
+                                                            .padding(4.dp),
+                                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                                        horizontalAlignment = Alignment.CenterHorizontally
+                                                    ) {
+                                                        Text(
+                                                            text = "Выполните повторное фотографирование после устранения дефекта",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            textAlign = TextAlign.Center
+                                                        )
+                                                        if (isEditableTask) {
+                                                            Button(
+                                                                onClick = triggerAfterCamera,
+                                                                colors = ButtonDefaults.buttonColors(
+                                                                    containerColor = Color(0xFF16A34A),
+                                                                    contentColor = Color.White
+                                                                ),
+                                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                                                modifier = Modifier
+                                                                    .fillMaxWidth()
+                                                                    .heightIn(min = 38.dp)
+                                                                    .testTag("capture_after_defect_photo_button")
+                                                            ) {
+                                                                Icon(Icons.Default.CameraAlt, contentDescription = null, modifier = Modifier.size(15.dp))
+                                                                Spacer(modifier = Modifier.width(4.dp))
+                                                                Text(
+                                                                    text = "Снять ПОСЛЕ",
+                                                                    style = MaterialTheme.typography.labelSmall,
+                                                                    fontWeight = FontWeight.Bold
+                                                                )
+                                                            }
+                                                            OutlinedButton(
+                                                                onClick = {
+                                                                    selectedCaptureStage = com.example.data.model.PhotoReportStage.AFTER
+                                                                    photoPickerLauncher.launch(
+                                                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                                                    )
+                                                                },
+                                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                                                modifier = Modifier
+                                                                    .fillMaxWidth()
+                                                                    .heightIn(min = 34.dp)
+                                                                    .testTag("pick_after_defect_photo_button")
+                                                            ) {
+                                                                Icon(Icons.Default.AddAPhoto, contentDescription = null, modifier = Modifier.size(14.dp))
+                                                                Spacer(modifier = Modifier.width(4.dp))
+                                                                Text("Галерея ПОСЛЕ", style = MaterialTheme.typography.labelSmall)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    if (beforePhotoItem != null && afterPhotoItem != null) {
+                                        OutlinedButton(
+                                            onClick = { showBeforeAfterDialog = true },
+                                            shape = RoundedCornerShape(10.dp),
+                                            border = BorderStroke(1.2.dp, Color(0xFF0284C7)),
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(min = 40.dp)
+                                        ) {
+                                            Text(
+                                                text = "Открыть интерактивное сравнение «ДО / ПОСЛЕ» (шторка и 50/50)",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color(0xFF0284C7)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
                         // Горизонтальная карусель реальных миниатюр фото
                         if (photos.isNotEmpty()) {
                             Row(
@@ -2631,6 +3032,9 @@ fun TaskDetailDialog(
                                         if (!hasEnoughPhotosNow) {
                                             OutlinedButton(
                                                 onClick = {
+                                                    if (task.needsAfterPhotoForDefectReport) {
+                                                        selectedCaptureStage = com.example.data.model.PhotoReportStage.AFTER
+                                                    }
                                                     val hasCamPerm = ContextCompat.checkSelfPermission(
                                                         context,
                                                         Manifest.permission.CAMERA
@@ -2653,7 +3057,11 @@ fun TaskDetailDialog(
                                                 )
                                                 Spacer(modifier = Modifier.width(6.dp))
                                                 Text(
-                                                    text = "Фото (${task.photoItems.size}/${task.minPhotoCount})",
+                                                    text = if (task.needsAfterPhotoForDefectReport) {
+                                                        "Фото ПОСЛЕ"
+                                                    } else {
+                                                        "Фото (${task.photoItems.size}/${task.minPhotoCount})"
+                                                    },
                                                     style = MaterialTheme.typography.labelMedium,
                                                     fontWeight = FontWeight.SemiBold
                                                 )
@@ -2798,8 +3206,8 @@ fun TaskDetailDialog(
             currentUser = activeEmployee,
             sourceTask = task,
             onDismiss = { showQuickReportDefectDialog = false },
-            onSaveDefect = { node, srv, title, desc, zip, prio, toTomorrow ->
-                onReportEquipmentDefect(node, srv, title, desc, zip, prio, toTomorrow)
+            onSaveDefect = { node, srv, title, desc, zip, prio, sendToBoard, photos ->
+                onReportEquipmentDefect(node, srv, title, desc, zip, prio, sendToBoard, photos)
                 showQuickReportDefectDialog = false
             }
         )

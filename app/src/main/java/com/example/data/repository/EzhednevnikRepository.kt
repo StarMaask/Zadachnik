@@ -1115,15 +1115,21 @@ class EzhednevnikRepository(private val db: FirebaseFirestore) {
         }
         val assignee = assigneesList.first()
 
-        // RBAC Enforcement: Check hierarchy rights
-        assigneesList.forEach { targetEmp ->
-            if (actor.id != targetEmp.id && !actor.role.canAssignTo(targetEmp.role)) {
-                throw IllegalArgumentException(
-                    "Роль «${actor.role.titleRu}» не может назначать задачи сотруднику с ролью «${targetEmp.role.titleRu}»"
-                )
-            }
-            if (actor.role == CorporateRole.WORKER && actor.id != targetEmp.id) {
-                throw IllegalArgumentException("Рабочий может создавать только личные задачи для себя")
+        val isBoardPlacement = draft.placeOnTaskBoard
+        val boardSubdivision = draft.targetBoardSubdivision.trim()
+            .ifBlank { actor.groupName.trim().ifBlank { "УЭСАиТМ" } }
+
+        // RBAC Enforcement: Check hierarchy rights (only when assigning directly to specific employees)
+        if (!isBoardPlacement) {
+            assigneesList.forEach { targetEmp ->
+                if (actor.id != targetEmp.id && !actor.role.canAssignTo(targetEmp.role)) {
+                    throw IllegalArgumentException(
+                        "Роль «${actor.role.titleRu}» не может назначать задачи сотруднику с ролью «${targetEmp.role.titleRu}»"
+                    )
+                }
+                if (actor.role == CorporateRole.WORKER && actor.id != targetEmp.id) {
+                    throw IllegalArgumentException("Рабочий может создавать только личные задачи для себя")
+                }
             }
         }
 
@@ -1138,7 +1144,11 @@ class EzhednevnikRepository(private val db: FirebaseFirestore) {
                 SubtaskItem("sub_${idx + 1}", raw, false).encode()
             }
         }
-        val allShortNames = assigneesList.joinToString(", ") { it.shortName }
+        val allShortNames = if (isBoardPlacement) {
+            "Доска заданий ($boardSubdivision)"
+        } else {
+            assigneesList.joinToString(", ") { it.shortName }
+        }
         val allFullNames = assigneesList.map { it.fullName }
         val allAssigneeIds = assigneesList.map { it.id }
 
@@ -1147,28 +1157,37 @@ class EzhednevnikRepository(private val db: FirebaseFirestore) {
                 timestampText = nowTimeText(),
                 actorName = actor.shortName,
                 statusCode = TaskStatus.NEW.code,
-                note = "Задача поставлена исполнителям: $allShortNames"
+                note = if (isBoardPlacement) {
+                    "Отправлено на Доску заданий участка ($boardSubdivision)"
+                } else {
+                    "Задача поставлена исполнителям: $allShortNames"
+                }
             ).encode()
         )
-        val mergedTags = if (draft.targetVolume > 0.0) {
-            listOf("__vol__|${draft.targetVolume}|0.0|${draft.volumeUnit.replace("|", "/")}") +
-                draft.tags.filterNot { it.startsWith("__vol__|") }
+        val baseTags = if (isBoardPlacement) {
+            (listOf(TaskDocument.buildBoardTag(boardSubdivision)) + draft.tags).distinct()
         } else {
             draft.tags
         }
+        val mergedTags = if (draft.targetVolume > 0.0) {
+            listOf("__vol__|${draft.targetVolume}|0.0|${draft.volumeUnit.replace("|", "/")}") +
+                baseTags.filterNot { it.startsWith("__vol__|") }
+        } else {
+            baseTags
+        }
 
-        val taskModel = TaskDocument(
+        val baseTaskModel = TaskDocument(
             id = docId,
             userId = uid,
             title = draft.title.trim().take(200),
             description = draft.description.trim().take(2000),
             creatorId = actor.id,
             creatorName = actor.fullName,
-            assigneeId = assignee.id,
-            assigneeName = allFullNames.joinToString(", ").take(120),
-            groupId = assignee.groupId,
-            groupName = assignee.groupName,
-            siteId = assignee.siteId,
+            assigneeId = if (isBoardPlacement) TaskDocument.UNASSIGNED_BOARD_ASSIGNEE_ID else assignee.id,
+            assigneeName = if (isBoardPlacement) "Свободно на доске ($boardSubdivision)" else allFullNames.joinToString(", ").take(120),
+            groupId = if (isBoardPlacement) actor.groupId else assignee.groupId,
+            groupName = if (isBoardPlacement) boardSubdivision else assignee.groupName,
+            siteId = if (isBoardPlacement) actor.siteId else assignee.siteId,
             priority = draft.priority.code,
             status = TaskStatus.NEW.code,
             dueDateEpochDay = draft.dueDateEpochDay,
@@ -1184,11 +1203,16 @@ class EzhednevnikRepository(private val db: FirebaseFirestore) {
             volumeUnit = draft.volumeUnit,
             tags = mergedTags.take(10),
             subtaskItems = encodedSubtasks.take(25),
-            photoItems = emptyList(),
+            photoItems = draft.photoItems.take(20),
             commentItems = emptyList(),
             historyItems = initialHistory,
-            geoLocation = draft.geoLocation.ifBlank { assignee.siteName }.take(120)
-        ).withUpdatedAssignees(allAssigneeIds, allFullNames)
+            geoLocation = draft.geoLocation.ifBlank { if (isBoardPlacement) actor.siteName else assignee.siteName }.take(120)
+        )
+        val taskModel = if (isBoardPlacement) {
+            baseTaskModel
+        } else {
+            baseTaskModel.withUpdatedAssignees(allAssigneeIds, allFullNames)
+        }
 
         try {
             docRef.set(taskToCreatePayload(uid, taskModel)).await()

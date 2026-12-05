@@ -2671,9 +2671,15 @@ class ExampleUnitTest {
         assertEquals(35, pricedState.config.peerGiftPriceCoins)
 
         // Buying inventory item uses the custom admin price (55 crystals instead of default 110)
-        val coinsBeforeCustomBuy = pricedState.profileForEmployee(workerSameSite).avatarCoins
+        val cleanProfileForCustomBuy = pricedState.profileForEmployee(workerSameSite).let { p ->
+            p.copy(inventory = p.inventory.copy(ownedItemIds = p.inventory.ownedItemIds - "item_title_metran_keeper"))
+        }
+        val stateForCustomBuy = pricedState.copy(
+            profiles = pricedState.profiles + (workerSameSite.id to cleanProfileForCustomBuy)
+        )
+        val coinsBeforeCustomBuy = cleanProfileForCustomBuy.avatarCoins
         val (afterCustomBuyState, _) = RpgProgressionEngine.purchaseOrEquipInventoryItem(
-            state = pricedState,
+            state = stateForCustomBuy,
             employee = workerSameSite,
             itemId = "item_title_metran_keeper"
         ).getOrThrow()
@@ -2835,7 +2841,7 @@ class ExampleUnitTest {
         )
 
         val seedDefects = com.example.data.local.LocalWorkspaceStore.buildDefaultSeedDefects()
-        assertTrue(seedDefects.isNotEmpty())
+        assertTrue(seedDefects.isEmpty())
         assertEquals("ШУ-3 • Клеммник X4", defect.equipmentNode)
         assertEquals(TaskPriority.HIGH, defect.priorityEnum)
 
@@ -2981,7 +2987,218 @@ class ExampleUnitTest {
         assertEquals(1, report.staleOnReviewTasksCount)
         assertTrue(report.recommendations.isNotEmpty())
     }
+
+    @Test
+    fun `defect photo capture task board routing employee self claim and admin plan assignment work`() {
+        val today = CorporateSeedData.BASE_EPOCH_DAY
+        val photo1 = com.example.data.model.PhotoReportItem(
+            id = "def_ph_1",
+            uriString = "file:///tmp/defect_photo_1.jpg#b64=QUJDREVGRw==",
+            authorId = "emp_worker_1",
+            authorName = "Волков А.С.",
+            capturedAtText = "05.12 09:15",
+            gpsCoords = "ШУ-3 • УЭСАиТМ",
+            comment = "[ДО] Ослабление клеммного ряда X2"
+        ).encode()
+        val photo2 = com.example.data.model.PhotoReportItem(
+            id = "def_ph_2",
+            uriString = "file:///tmp/defect_photo_2.jpg#b64=SElKS0xNTg==",
+            authorId = "emp_worker_1",
+            authorName = "Волков А.С.",
+            capturedAtText = "05.12 09:16",
+            gpsCoords = "ШУ-3 • УЭСАиТМ",
+            comment = "[ДО] Повреждение бирки кабеля"
+        ).encode()
+
+        val defect = com.example.data.model.EquipmentDefectEntry(
+            id = "def_test_board_1",
+            equipmentNode = "ШУ-3 • Клеммный ряд X2",
+            serviceTag = "УЭСАиТМ",
+            siteName = "ЛПДС \"Быково\"",
+            title = "Нагрев клеммы X2:14 и нарушение маркировки",
+            description = "Обнаружено при тепловизионном осмотре",
+            requiredZip = "Клемма WAGO 2.5 мм² — 2 шт., бирка У-134 — 1 шт.",
+            priority = TaskPriority.HIGH.code,
+            status = com.example.data.model.EquipmentDefectStatus.ON_BOARD,
+            reportedById = "emp_worker_1",
+            reportedByName = "Волков А.С.",
+            reportedEpochDay = today,
+            photoUri = "file:///tmp/defect_photo_1.jpg#b64=QUJDREVGRw==",
+            photoItems = listOf(photo1, photo2),
+            createdAtText = "05.12 09:16"
+        )
+
+        // 1. Defect decodes all attached photos for full-screen viewer
+        val decodedDefectPhotos = defect.decodedPhotos()
+        assertEquals(2, decodedDefectPhotos.size)
+        assertEquals("def_ph_1", decodedDefectPhotos[0].id)
+        assertEquals("def_ph_2", decodedDefectPhotos[1].id)
+        assertTrue(decodedDefectPhotos[0].uriString.contains("#b64="))
+
+        // 2. Converting defect to Task Board draft sets placeOnTaskBoard=true, target subdivision, and carries photos
+        val boardDraft = defect.toTaskBoardDraft(targetEpochDay = today)
+        assertTrue(boardDraft.placeOnTaskBoard)
+        assertEquals("УЭСАиТМ", boardDraft.targetBoardSubdivision)
+        assertEquals(2, boardDraft.photoItems.size)
+
+        // 3. Constructing a Task Board TaskDocument marks it as isTaskBoardItem and excludes it from auto-carryover
+        val boardTask = TaskDocument(
+            id = "task_board_101",
+            userId = "u1",
+            title = boardDraft.title,
+            description = boardDraft.description,
+            creatorId = "emp_worker_1",
+            creatorName = "Волков А.С.",
+            assigneeId = TaskDocument.UNASSIGNED_BOARD_ASSIGNEE_ID,
+            assigneeName = "Свободно на доске (УЭСАиТМ)",
+            groupId = "grp_1",
+            groupName = "УЭСАиТМ",
+            siteId = "site_1",
+            priority = boardDraft.priority.code,
+            status = TaskStatus.NEW.code,
+            dueDateEpochDay = today - 1L,
+            tags = listOf(TaskDocument.buildBoardTag("УЭСАиТМ")) + boardDraft.tags,
+            photoItems = boardDraft.photoItems,
+            geoLocation = "ЛПДС \"Быково\""
+        )
+        assertTrue(boardTask.isTaskBoardItem)
+        assertEquals("УЭСАиТМ", boardTask.boardTargetSiteLabel)
+        assertFalse(boardTask.shouldAutoCarryOverToToday(today))
+        assertEquals(2, boardTask.decodedPhotos().size)
+
+        // 4. Section matching: employee from УЭСАиТМ can claim the task; employee from another section (ОГМ on НПС-2) cannot; Admin can see all
+        val empUesaitm = CorporateEmployee(
+            id = "emp_u1",
+            fullName = "Сидоров А.В.",
+            shortName = "Сидоров А.В.",
+            position = "Электромонтажник",
+            role = CorporateRole.WORKER,
+            groupId = "grp_u",
+            groupName = "УЭСАиТМ",
+            siteId = "site_1",
+            siteName = "ЛПДС \"Быково\"",
+            supervisorId = null,
+            phone = "",
+            email = "u1@site.ru"
+        )
+        val empOtherSection = CorporateEmployee(
+            id = "emp_ogm_nps2",
+            fullName = "Механиков И.П.",
+            shortName = "Механиков И.П.",
+            position = "Слесарь ОГМ",
+            role = CorporateRole.WORKER,
+            groupId = "grp_ogm",
+            groupName = "ОГМ",
+            siteId = "site_2",
+            siteName = "НПС-2",
+            supervisorId = null,
+            phone = "",
+            email = "ogm@site.ru"
+        )
+        val empAdmin = CorporateEmployee(
+            id = "emp_adm",
+            fullName = "Старшинов М.Ю.",
+            shortName = "Старшинов М.Ю.",
+            position = "Администратор",
+            role = CorporateRole.ADMIN,
+            groupId = "grp_adm",
+            groupName = "Управление",
+            siteId = "site_1",
+            siteName = "ЛПДС \"Быково\"",
+            supervisorId = null,
+            phone = "",
+            email = "admin@site.ru"
+        )
+        val allEmps = listOf(empUesaitm, empOtherSection, empAdmin)
+
+        assertTrue(boardTask.isAvailableOnBoardForEmployee(empUesaitm, allEmps))
+        assertFalse(boardTask.isAvailableOnBoardForEmployee(empOtherSection, allEmps))
+        assertTrue(boardTask.isAvailableOnBoardForEmployee(empAdmin, allEmps))
+
+        // 5. Claiming from board removes board tag, assigns employee, and transitions to IN_PROGRESS
+        val claimedTask = boardTask
+            .withoutTaskBoardTag()
+            .copy(
+                assigneeId = empUesaitm.id,
+                assigneeName = empUesaitm.fullName,
+                status = TaskStatus.IN_PROGRESS.code
+            )
+            .withUpdatedAssignees(listOf(empUesaitm.id), listOf(empUesaitm.fullName))
+
+        assertFalse(claimedTask.isTaskBoardItem)
+        assertEquals(empUesaitm.id, claimedTask.assigneeId)
+        assertEquals(TaskStatus.IN_PROGRESS, claimedTask.taskStatus)
+        assertTrue(claimedTask.isAssignedToEmployee(empUesaitm))
+
+        // 6. Admin assigning board task to work plan removes board tag, schedules date, and assigns chosen executor
+        val adminScheduledTask = boardTask
+            .withoutTaskBoardTag()
+            .copy(
+                assigneeId = empUesaitm.id,
+                assigneeName = empUesaitm.fullName,
+                dueDateEpochDay = today + 1L,
+                deadlineTime = "08:00–17:00",
+                status = TaskStatus.NEW.code
+            )
+            .withUpdatedAssignees(listOf(empUesaitm.id), listOf(empUesaitm.fullName))
+
+        assertFalse(adminScheduledTask.isTaskBoardItem)
+        assertEquals(today + 1L, adminScheduledTask.dueDateEpochDay)
+        assertEquals(empUesaitm.id, adminScheduledTask.assigneeId)
+        assertEquals(2, adminScheduledTask.decodedPhotos().size)
+        assertTrue(adminScheduledTask.decodedPhotos().all { it.detectedStage == com.example.data.model.PhotoReportStage.BEFORE })
+        assertTrue(adminScheduledTask.needsAfterPhotoForDefectReport)
+        assertFalse(adminScheduledTask.hasEnoughPhotos())
+
+        // 7. Repeat photographing upon defect elimination adds [ПОСЛЕ] photo -> completes photo requirement & includes ДО + ПОСЛЕ in report
+        val afterPhoto = com.example.data.model.PhotoReportItem(
+            id = "ph_def_after_1",
+            uriString = "/tmp/defect_after_1.jpg",
+            authorId = empUesaitm.id,
+            authorName = empUesaitm.fullName,
+            capturedAtText = "05.12.2026 15:40",
+            gpsCoords = "ЛПДС \"Быково\"",
+            comment = com.example.data.model.PhotoReportItem.formatCommentWithStage(
+                rawComment = "Датчик ПД-100П заменён, герметичность восстановлена",
+                stage = com.example.data.model.PhotoReportStage.AFTER
+            )
+        ).encode()
+
+        val completedDefectTask = adminScheduledTask.copy(
+            dueDateEpochDay = today,
+            status = TaskStatus.APPROVED.code,
+            photoItems = adminScheduledTask.photoItems + afterPhoto
+        )
+        assertFalse(completedDefectTask.needsAfterPhotoForDefectReport)
+        assertTrue(completedDefectTask.hasBeforePhoto)
+        assertTrue(completedDefectTask.hasAfterPhoto)
+        assertTrue(completedDefectTask.hasEnoughPhotos())
+
+        val dailyTemplate = ReportTemplateDocument(
+            id = "tpl_daily_def",
+            name = "Отчет за текущий день",
+            reportType = ReportType.DAILY_REPORT.code,
+            sheetLayout = SheetLayout.SINGLE_SHEET.code,
+            exportFormat = ExportFormat.PDF.code
+        )
+        val preview = com.example.domain.reporting.ReportDocumentGenerator.buildPreview(
+            actor = empUesaitm,
+            template = dailyTemplate,
+            allTasks = listOf(completedDefectTask),
+            allEmployees = allEmps,
+            currentEpochDay = today,
+            overrideLayout = SheetLayout.SINGLE_SHEET,
+            includePhotos = true,
+            contentScope = com.example.domain.reporting.ReportContentScope.REPORT_ONLY
+        )
+        assertEquals(3, preview.attachedPhotos.size)
+        assertEquals(com.example.data.model.PhotoReportStage.BEFORE, preview.attachedPhotos.first().photo.detectedStage)
+        assertEquals(com.example.data.model.PhotoReportStage.AFTER, preview.attachedPhotos.last().photo.detectedStage)
+        val factRow = preview.sheets.single().sections.first().rows.first()
+        assertTrue(factRow.photoInfo.contains("ДО и ПОСЛЕ"))
+    }
 }
+
 
 
 

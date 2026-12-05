@@ -401,6 +401,27 @@ fun CreateTaskDialog(
     }
     var applyToFutureSeries by remember(editTaskId) { mutableStateOf(false) }
     var geoLocation by remember(editTaskId) { mutableStateOf(initialValues.geoLocation) }
+    var placeOnTaskBoard by remember(editTaskId) {
+        mutableStateOf(if (isEditMode) editingTask?.isTaskBoardItem == true else true)
+    }
+    val boardSectionOptions = remember(activeEmployee, availableEmployees) {
+        (listOf(
+            activeEmployee.groupName,
+            activeEmployee.siteName,
+            "УЭСАиТМ",
+            "ОГЭ",
+            "ОГМ",
+            "ОЭН"
+        ) + availableEmployees.map { it.groupName })
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
+    }
+    var targetBoardSubdivision by remember(editTaskId, activeEmployee) {
+        val initialSub = editingTask?.groupName?.takeIf { it.isNotBlank() }
+            ?: activeEmployee.groupName.ifBlank { activeEmployee.siteName }.ifBlank { "УЭСАиТМ" }
+        mutableStateOf(initialSub)
+    }
     var showMoreOptions by remember(editTaskId) { mutableStateOf(initialValues.showMoreOptions) }
     var showDiscardConfirmDialog by remember { mutableStateOf(false) }
 
@@ -449,10 +470,10 @@ fun CreateTaskDialog(
 
     val saveTaskAction: () -> Unit = {
         val dueDay = selectedDueEpochDay
-        val assigneeLabel = if (useCustomAssigneeName && customAssigneeName.isNotBlank()) {
-            customAssigneeName.trim()
-        } else {
-            selectedAssignees.joinToString(", ") { it.shortName }
+        val assigneeLabel = when {
+            placeOnTaskBoard -> "Доска заданий ($targetBoardSubdivision)"
+            useCustomAssigneeName && customAssigneeName.isNotBlank() -> customAssigneeName.trim()
+            else -> selectedAssignees.joinToString(", ") { it.shortName }
         }
 
         val pendingDraftSubtasks = buildList {
@@ -502,9 +523,9 @@ fun CreateTaskDialog(
             TaskDraft(
                 title = effectiveTitle,
                 description = description.trim(),
-                assigneeId = selectedAssignee.id,
-                assigneeIds = selectedAssignees.map { it.id },
-                customAssigneeName = if (useCustomAssigneeName) customAssigneeName.trim() else "",
+                assigneeId = if (placeOnTaskBoard) TaskDocument.UNASSIGNED_BOARD_ASSIGNEE_ID else selectedAssignee.id,
+                assigneeIds = if (placeOnTaskBoard) emptyList() else selectedAssignees.map { it.id },
+                customAssigneeName = if (!placeOnTaskBoard && useCustomAssigneeName) customAssigneeName.trim() else "",
                 priority = selectedPriority,
                 dueDateEpochDay = dueDay,
                 deadlineTime = effectiveDeadlineTime.ifBlank { "18:00" },
@@ -514,10 +535,16 @@ fun CreateTaskDialog(
                 recurrenceRule = selectedRecurrence,
                 targetVolume = resolvedTargetVol,
                 volumeUnit = resolvedUnitFromTask,
-                tags = emptyList(),
+                tags = if (placeOnTaskBoard && targetBoardSubdivision.isNotBlank()) {
+                    listOf(targetBoardSubdivision)
+                } else {
+                    emptyList()
+                },
                 subtasks = encodedSubtasks,
-                geoLocation = geoLocation.trim(),
-                applyToFutureSeries = applyToFutureSeries
+                geoLocation = if (placeOnTaskBoard && geoLocation.isBlank()) targetBoardSubdivision else geoLocation.trim(),
+                applyToFutureSeries = applyToFutureSeries,
+                placeOnTaskBoard = placeOnTaskBoard,
+                targetBoardSubdivision = targetBoardSubdivision
             )
         )
         onDismiss()
@@ -745,115 +772,201 @@ fun CreateTaskDialog(
                         }
 
                         // ---------------------------------------------------------------------
-                        // БЛОК 2. ИСПОЛНИТЕЛЬ (СВОРАЧИВАЕМЫЙ ПО КЛИКУ ИЛИ КНОПКОЙ «НАЗАД»)
+                        // БЛОК 2. МАРШРУТИЗАЦИЯ: НА ДОСКУ ЗАДАНИЙ УЧАСТКА (ПО УМОЛЧАНИЮ) ИЛИ ИСПОЛНИТЕЛЮ
                         // ---------------------------------------------------------------------
                         Surface(
                             shape = RoundedCornerShape(16.dp),
                             color = softPanelBg,
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Column(modifier = Modifier.fillMaxWidth()) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "Куда направить задание:",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(16.dp))
-                                        .clickable {
-                                            if (activeEmployee.role.canAssignToOtherEmployees()) {
-                                                assigneesExpanded = !assigneesExpanded
-                                            }
-                                        }
-                                        .padding(horizontal = 12.dp, vertical = 10.dp)
-                                        .testTag(
-                                            if (activeEmployee.role.canAssignToOtherEmployees()) {
-                                                "assignee_dropdown_field"
-                                            } else {
-                                                "self_assignee_readonly_card"
-                                            }
-                                        ),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        Surface(
-                                            shape = CircleShape,
-                                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
-                                            modifier = Modifier.size(32.dp)
-                                        ) {
-                                            Box(contentAlignment = Alignment.Center) {
-                                                Icon(
-                                                    imageVector = if (selectedAssignees.size > 1) Icons.Default.Group else Icons.Default.Person,
-                                                    contentDescription = "Исполнитель",
-                                                    tint = MaterialTheme.colorScheme.primary,
-                                                    modifier = Modifier.size(18.dp)
-                                                )
-                                            }
-                                        }
-                                        Column(modifier = Modifier.weight(1f)) {
+                                    FilterChip(
+                                        selected = placeOnTaskBoard,
+                                        onClick = { placeOnTaskBoard = true },
+                                        label = {
                                             Text(
-                                                text = "Ответственный исполнитель",
+                                                text = "На Доску заданий участка (по умолчанию)",
                                                 style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
+                                                fontWeight = FontWeight.Bold
                                             )
+                                        },
+                                        modifier = Modifier.testTag("mode_send_to_task_board_chip")
+                                    )
+                                    FilterChip(
+                                        selected = !placeOnTaskBoard,
+                                        onClick = { placeOnTaskBoard = false },
+                                        label = {
                                             Text(
-                                                text = assigneeSummaryLabel,
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                fontWeight = FontWeight.Bold,
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
+                                                text = "В план работ исполнителю",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold
                                             )
-                                        }
-                                    }
-                                    if (activeEmployee.role.canAssignToOtherEmployees()) {
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Surface(
-                                            shape = RoundedCornerShape(8.dp),
-                                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(2.dp)
-                                            ) {
-                                                Text(
-                                                    text = if (assigneesExpanded) "Готово" else "Выбрать",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = MaterialTheme.colorScheme.primary,
-                                                    maxLines = 1
-                                                )
-                                                Icon(
-                                                    imageVector = if (assigneesExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                                                    contentDescription = null,
-                                                    tint = MaterialTheme.colorScheme.primary,
-                                                    modifier = Modifier.size(16.dp)
-                                                )
-                                            }
-                                        }
-                                    }
+                                        },
+                                        modifier = Modifier.testTag("mode_assign_direct_executor_chip")
+                                    )
                                 }
 
-                                AnimatedVisibility(visible = assigneesExpanded) {
-                                    CreateTaskAssigneesPanel(
-                                        activeEmployee = activeEmployee,
-                                        assignees = assignees,
-                                        selectedAssigneesCount = selectedAssignees.size,
-                                        selectedAssigneeIds = selectedAssigneeIds,
-                                        useCustomAssigneeName = useCustomAssigneeName,
-                                        onToggleCustomAssigneeName = { useCustomAssigneeName = it },
-                                        customAssigneeName = customAssigneeName,
-                                        onCustomAssigneeNameChange = { customAssigneeName = it },
-                                        itrAssigneeFilterBySubdivision = itrAssigneeFilterBySubdivision,
-                                        onItrFilterChange = { itrAssigneeFilterBySubdivision = it },
-                                        assigneeSearchQuery = assigneeSearchQuery,
-                                        onAssigneeSearchQueryChange = { assigneeSearchQuery = it }
-                                    )
+                                if (placeOnTaskBoard) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(MaterialTheme.colorScheme.surface)
+                                            .padding(10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = "Участок / служба (кто видит задание на Доске):",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .horizontalScroll(rememberScrollState()),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            boardSectionOptions.forEach { sec ->
+                                                FilterChip(
+                                                    selected = targetBoardSubdivision.equals(sec, ignoreCase = true),
+                                                    onClick = { targetBoardSubdivision = sec },
+                                                    label = {
+                                                        Text(
+                                                            text = sec,
+                                                            style = MaterialTheme.typography.labelSmall
+                                                        )
+                                                    }
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            text = "Задание попадёт во вкладку «Доска заданий». Любой сотрудник участка ($targetBoardSubdivision) сможет сам выбрать его и начать выполнение, а Администратор — определить в план работ.",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                } else {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(MaterialTheme.colorScheme.surface)
+                                            .clickable {
+                                                if (activeEmployee.role.canAssignToOtherEmployees()) {
+                                                    assigneesExpanded = !assigneesExpanded
+                                                }
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                                            .testTag(
+                                                if (activeEmployee.role.canAssignToOtherEmployees()) {
+                                                    "assignee_dropdown_field"
+                                                } else {
+                                                    "self_assignee_readonly_card"
+                                                }
+                                            ),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                                                modifier = Modifier.size(32.dp)
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    Icon(
+                                                        imageVector = if (selectedAssignees.size > 1) Icons.Default.Group else Icons.Default.Person,
+                                                        contentDescription = "Исполнитель",
+                                                        tint = MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
+                                            }
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = "Ответственный исполнитель",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = assigneeSummaryLabel,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                        if (activeEmployee.role.canAssignToOtherEmployees()) {
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Surface(
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                                ) {
+                                                    Text(
+                                                        text = if (assigneesExpanded) "Готово" else "Выбрать",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = MaterialTheme.colorScheme.primary,
+                                                        maxLines = 1
+                                                    )
+                                                    Icon(
+                                                        imageVector = if (assigneesExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                                        contentDescription = null,
+                                                        tint = MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    AnimatedVisibility(visible = assigneesExpanded) {
+                                        CreateTaskAssigneesPanel(
+                                            activeEmployee = activeEmployee,
+                                            assignees = assignees,
+                                            selectedAssigneesCount = selectedAssignees.size,
+                                            selectedAssigneeIds = selectedAssigneeIds,
+                                            useCustomAssigneeName = useCustomAssigneeName,
+                                            onToggleCustomAssigneeName = { useCustomAssigneeName = it },
+                                            customAssigneeName = customAssigneeName,
+                                            onCustomAssigneeNameChange = { customAssigneeName = it },
+                                            itrAssigneeFilterBySubdivision = itrAssigneeFilterBySubdivision,
+                                            onItrFilterChange = { itrAssigneeFilterBySubdivision = it },
+                                            assigneeSearchQuery = assigneeSearchQuery,
+                                            onAssigneeSearchQueryChange = { assigneeSearchQuery = it }
+                                        )
+                                    }
                                 }
                             }
                         }

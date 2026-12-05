@@ -152,6 +152,8 @@ import com.example.ui.components.ItrScopeFilter
 import com.example.ui.components.ItrSubdivisionScopeBar
 import com.example.ui.components.PersonaModeSwitcherBar
 import com.example.ui.components.PersonaUiMode
+import androidx.compose.material.icons.filled.Assignment
+import com.example.ui.components.TaskBoardContent
 import com.example.ui.components.TaskCardDisplayMode
 import com.example.ui.components.TaskDetailDialog
 import com.example.ui.components.TaskDisplayModeSwitcherBar
@@ -172,6 +174,7 @@ enum class MainNavDestination(
     val icon: ImageVector
 ) {
     TODAY("today", "Задачи", Icons.Default.CalendarToday),
+    TASK_BOARD("task_board", "Доска заданий", Icons.Default.Assignment),
     APPROVALS("approvals", "Приёмка", Icons.AutoMirrored.Filled.FactCheck),
     ARCHIVE("archive", "Архив отчетов", Icons.Default.Inventory2),
     REPORTING("reporting", "Отчетная документация", Icons.Default.Description),
@@ -344,6 +347,7 @@ fun MainFeatureScreen(
         if (isWorkerRole) {
             listOf(
                 MainNavDestination.TODAY,
+                MainNavDestination.TASK_BOARD,
                 MainNavDestination.STATS,
                 MainNavDestination.RPG,
                 MainNavDestination.ADMIN
@@ -351,6 +355,7 @@ fun MainFeatureScreen(
         } else {
             listOf(
                 MainNavDestination.TODAY,
+                MainNavDestination.TASK_BOARD,
                 MainNavDestination.APPROVALS,
                 MainNavDestination.STATS,
                 MainNavDestination.RPG,
@@ -378,7 +383,6 @@ fun MainFeatureScreen(
     // - ИТР видит информацию рабочего и ИТР
     // - Руководитель / Администратор видит всю информацию
     val roleVisibleTasks = remember(allTasksRaw, activeEmployee, availableEmployees) {
-        val roleByEmpId = availableEmployees.associate { it.id to it.role }
         when (activeEmployee.role) {
             CorporateRole.ADMIN, CorporateRole.HEAD -> allTasksRaw
             CorporateRole.ITR -> allTasksRaw.filter { task ->
@@ -391,8 +395,22 @@ fun MainFeatureScreen(
         }
     }
 
-    val reviewQueueCount = remember(roleVisibleTasks) {
-        roleVisibleTasks.count { task ->
+    // Задания, находящиеся на Доске заданий участка, не отображаются во вкладке «Задачи» до тех пор,
+    // пока сотрудник не возьмёт задание себе в работу или Администратор не определит его в план работ
+    val assignedRoleVisibleTasks = remember(roleVisibleTasks) {
+        roleVisibleTasks.filterNot { it.isTaskBoardItem }
+    }
+
+    val boardAvailableTasksCount = remember(allTasksRaw, activeEmployee, availableEmployees) {
+        allTasksRaw.count { task ->
+            task.isTaskBoardItem &&
+                !task.taskStatus.isTerminalOrDone &&
+                task.isAvailableOnBoardForEmployee(activeEmployee, availableEmployees)
+        }
+    }
+
+    val reviewQueueCount = remember(assignedRoleVisibleTasks) {
+        assignedRoleVisibleTasks.count { task ->
             task.taskStatus == TaskStatus.ON_REVIEW ||
                 (task.taskStatus == TaskStatus.IN_PROGRESS &&
                     task.rejectionReason.isNullOrBlank() &&
@@ -400,8 +418,9 @@ fun MainFeatureScreen(
         }
     }
 
-    val selectedTask = remember(roleVisibleTasks, selectedTaskId) {
+    val selectedTask = remember(allTasksRaw, roleVisibleTasks, selectedTaskId) {
         roleVisibleTasks.firstOrNull { it.id == selectedTaskId }
+            ?: allTasksRaw.firstOrNull { it.id == selectedTaskId }
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -436,7 +455,7 @@ fun MainFeatureScreen(
                         }
                     },
                     actions = {
-                        if (currentTab == MainNavDestination.TODAY) {
+                        if (currentTab == MainNavDestination.TODAY || currentTab == MainNavDestination.TASK_BOARD) {
                             Surface(
                                 shape = CircleShape,
                                 color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
@@ -465,13 +484,15 @@ fun MainFeatureScreen(
                                     )
                                 }
                             }
-                            IconButton(
-                                onClick = {
-                                    showSearchBar = !showSearchBar
-                                    if (!showSearchBar) viewModel.updateSearchQuery("")
+                            if (currentTab == MainNavDestination.TODAY) {
+                                IconButton(
+                                    onClick = {
+                                        showSearchBar = !showSearchBar
+                                        if (!showSearchBar) viewModel.updateSearchQuery("")
+                                    }
+                                ) {
+                                    Icon(Icons.Default.Search, contentDescription = "Поиск")
                                 }
-                            ) {
-                                Icon(Icons.Default.Search, contentDescription = "Поиск")
                             }
                         }
 
@@ -657,6 +678,13 @@ fun MainFeatureScreen(
                                 },
                                 icon = {
                                     when {
+                                        dest == MainNavDestination.TASK_BOARD && boardAvailableTasksCount > 0 -> {
+                                            BadgedBox(
+                                                badge = { Badge { Text(boardAvailableTasksCount.toString()) } }
+                                            ) {
+                                                Icon(tabIcon, contentDescription = tabTitle)
+                                            }
+                                        }
                                         dest == MainNavDestination.APPROVALS && reviewQueueCount > 0 -> {
                                             BadgedBox(
                                                 badge = { Badge { Text(reviewQueueCount.toString()) } }
@@ -679,8 +707,8 @@ fun MainFeatureScreen(
                                 label = {
                                     Text(
                                         text = tabTitle,
-                                        fontSize = 11.sp,
-                                        lineHeight = 12.sp,
+                                        fontSize = 10.sp,
+                                        lineHeight = 11.sp,
                                         maxLines = 1,
                                         textAlign = TextAlign.Center,
                                         overflow = TextOverflow.Ellipsis
@@ -722,6 +750,13 @@ fun MainFeatureScreen(
                                 onClick = { currentTab = dest },
                                 icon = {
                                     when {
+                                        dest == MainNavDestination.TASK_BOARD && boardAvailableTasksCount > 0 -> {
+                                            BadgedBox(
+                                                badge = { Badge { Text(boardAvailableTasksCount.toString()) } }
+                                            ) {
+                                                Icon(tabIcon, contentDescription = tabTitle)
+                                            }
+                                        }
                                         dest == MainNavDestination.APPROVALS && reviewQueueCount > 0 -> {
                                             BadgedBox(
                                                 badge = { Badge { Text(reviewQueueCount.toString()) } }
@@ -887,7 +922,7 @@ fun MainFeatureScreen(
                                 activeEmployee = activeEmployee,
                                 availableEmployees = availableEmployees,
                                 tasksState = tasksState,
-                                visibleTasks = roleVisibleTasks,
+                                visibleTasks = assignedRoleVisibleTasks,
                                 activeStaffCount = availableEmployees.size.coerceAtLeast(1),
                                 auditLogs = logs,
                                 pendingMembersCount = pendingMembersCount,
@@ -917,10 +952,34 @@ fun MainFeatureScreen(
                                 rpgState = rpgState
                             )
                         }
+                        MainNavDestination.TASK_BOARD -> {
+                            val openDefectsCount = remember(defectJournal) {
+                                defectJournal.count { entry ->
+                                    entry.status == com.example.data.model.EquipmentDefectStatus.OPEN
+                                }
+                            }
+                            TaskBoardContent(
+                                allTasks = allTasksRaw,
+                                activeEmployee = activeEmployee,
+                                allEmployees = availableEmployees,
+                                availableSites = sitesList,
+                                availableSubdivisions = subdivisionsList,
+                                todayEpochDay = currentEpochDay,
+                                openDefectsCount = openDefectsCount,
+                                onClaimTaskFromBoard = viewModel::claimTaskFromBoard,
+                                onAdminAssignTaskToPlan = viewModel::adminAssignBoardTaskToPlan,
+                                onOpenTaskDetail = { selectedTaskId = it.id },
+                                onCreateBoardTaskClick = {
+                                    createDialogTargetEpochDay = currentEpochDay
+                                    showCreateTaskDialog = true
+                                },
+                                onOpenDefectJournalClick = { showDefectJournalDialog = true }
+                            )
+                        }
                         MainNavDestination.APPROVALS -> {
                             ApprovalsQueueScreen(
                                 activeEmployee = activeEmployee,
-                                allTasks = roleVisibleTasks,
+                                allTasks = assignedRoleVisibleTasks,
                                 availableEmployees = availableEmployees,
                                 initialShowArchive = approvalsOpenArchiveByDefault,
                                 onTaskClick = { selectedTaskId = it.id },
@@ -1155,7 +1214,12 @@ fun MainFeatureScreen(
             existingTasks = roleVisibleTasks,
             defaultSiteName = activeEmployee.siteName.ifBlank { siteName },
             onDismiss = { showCreateTaskDialog = false },
-            onCreate = viewModel::createNewTask
+            onCreate = { draft ->
+                viewModel.createNewTask(draft)
+                if (draft.placeOnTaskBoard) {
+                    currentTab = MainNavDestination.TASK_BOARD
+                }
+            }
         )
     }
 
@@ -1207,7 +1271,7 @@ fun MainFeatureScreen(
             onRetryCloudSync = { viewModel.retryOrHydrateTaskPhotos(task.id) },
             onRequestCloudPhotosHydration = { viewModel.hydrateTaskPhotosFromCloud(task) },
             onUpdatePhotoStage = { photoId, stage -> viewModel.updateTaskPhotoStageTag(task, photoId, stage) },
-            onReportEquipmentDefect = { node, srv, title, desc, zip, prio, toTomorrow ->
+            onReportEquipmentDefect = { node, srv, title, desc, zip, prio, sendToBoard, photoItems ->
                 viewModel.addEquipmentDefect(
                     equipmentNode = node,
                     serviceTag = srv,
@@ -1216,7 +1280,8 @@ fun MainFeatureScreen(
                     requiredZip = zip,
                     priority = prio,
                     sourceTask = task,
-                    convertToTomorrowTaskImmediately = toTomorrow
+                    sendToBoardImmediately = sendToBoard,
+                    photoItems = photoItems
                 )
             }
         )
@@ -1228,6 +1293,9 @@ fun MainFeatureScreen(
             currentUser = activeEmployee,
             employees = availableEmployees,
             onCreateDefectClick = { showQuickAddDefectDialog = true },
+            onSendDefectToTaskBoard = { defect ->
+                viewModel.sendDefectToTaskBoard(defect)
+            },
             onConvertDefectToTomorrowTask = { defect, assignee ->
                 viewModel.convertDefectToTomorrowTask(defect, assignee)
             },
@@ -1242,7 +1310,7 @@ fun MainFeatureScreen(
             currentUser = activeEmployee,
             sourceTask = null,
             onDismiss = { showQuickAddDefectDialog = false },
-            onSaveDefect = { node, srv, title, desc, zip, prio, toTomorrow ->
+            onSaveDefect = { node, srv, title, desc, zip, prio, sendToBoard, photoItems ->
                 viewModel.addEquipmentDefect(
                     equipmentNode = node,
                     serviceTag = srv,
@@ -1251,9 +1319,13 @@ fun MainFeatureScreen(
                     requiredZip = zip,
                     priority = prio,
                     sourceTask = null,
-                    convertToTomorrowTaskImmediately = toTomorrow
+                    sendToBoardImmediately = sendToBoard,
+                    photoItems = photoItems
                 )
                 showQuickAddDefectDialog = false
+                if (sendToBoard && !showDefectJournalDialog) {
+                    currentTab = MainNavDestination.TASK_BOARD
+                }
             }
         )
     }

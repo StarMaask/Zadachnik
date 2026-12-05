@@ -6,6 +6,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -91,7 +92,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -103,6 +106,7 @@ import androidx.compose.ui.unit.sp
 import com.example.data.model.CorporateEmployee
 import com.example.data.model.ExportFormat
 import com.example.data.model.GeneratedReportDocument
+import com.example.data.model.PhotoReportStage
 import com.example.data.model.ReportTemplateDocument
 import com.example.data.model.ReportType
 import com.example.data.model.SheetLayout
@@ -114,6 +118,7 @@ import com.example.domain.reporting.ReportDocumentGenerator
 import com.example.domain.reporting.ReportPeriodMode
 import com.example.domain.reporting.ReportSectionBlock
 import com.example.domain.reporting.ReportSectionKind
+import com.example.ui.components.PhotoCaptureUtils
 import com.example.ui.theme.LocalAppThemeTokens
 import java.io.File
 
@@ -2328,27 +2333,212 @@ fun ReportPreviewDialog(
 
                     if (result.includePhotos && result.attachedPhotos.isNotEmpty()) {
                         Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.10f),
-                            modifier = Modifier.fillMaxWidth()
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("report_preview_photo_appendix_section")
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Default.PhotoCamera,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Text(
-                                    text = "В выгруженный файл добавлено приложение с фотофиксацией (${result.attachedPhotos.size} шт.).",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Medium,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.PhotoCamera,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = "Фотофиксация выполнения и устранения дефектов (${result.attachedPhotos.size} фото)",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+
+                                val groupedByTask = remember(result.attachedPhotos) {
+                                    result.attachedPhotos.groupBy { it.taskTitle }
+                                }
+                                groupedByTask.entries.forEach { (taskTitle, taskPhotos) ->
+                                    val beforePh = taskPhotos.firstOrNull { it.photo.detectedStage == PhotoReportStage.BEFORE }
+                                    val afterPh = taskPhotos.firstOrNull { it.photo.detectedStage == PhotoReportStage.AFTER }
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = MaterialTheme.colorScheme.surface,
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(10.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Text(
+                                                text = taskTitle,
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            if (beforePh != null || afterPh != null) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    // ФОТО ДО УСТРАНЕНИЯ
+                                                    Surface(
+                                                        shape = RoundedCornerShape(10.dp),
+                                                        color = Color(0xFFD97706).copy(alpha = 0.08f),
+                                                        border = BorderStroke(1.dp, Color(0xFFD97706).copy(alpha = 0.45f)),
+                                                        modifier = Modifier.weight(1f)
+                                                    ) {
+                                                        Column(
+                                                            modifier = Modifier.padding(8.dp),
+                                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                                        ) {
+                                                            Surface(
+                                                                color = Color(0xFFD97706),
+                                                                shape = RoundedCornerShape(6.dp)
+                                                            ) {
+                                                                Text(
+                                                                    text = "ФОТО ДО УСТРАНЕНИЯ",
+                                                                    style = MaterialTheme.typography.labelSmall,
+                                                                    fontWeight = FontWeight.ExtraBold,
+                                                                    color = Color.White,
+                                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                                )
+                                                            }
+                                                            if (beforePh != null) {
+                                                                val beforeBmp = remember(beforePh.photo.id, beforePh.photo.uriString) {
+                                                                    PhotoCaptureUtils.loadBitmapFromUriOrPath(
+                                                                        uriOrPath = beforePh.photo.uriString,
+                                                                        fallbackComment = beforePh.photo.comment,
+                                                                        fallbackAuthor = beforePh.photo.authorName,
+                                                                        fallbackTime = beforePh.photo.capturedAtText,
+                                                                        fallbackGps = beforePh.photo.gpsCoords,
+                                                                        fallbackTaskTitle = taskTitle,
+                                                                        context = context,
+                                                                        photoId = beforePh.photo.id
+                                                                    )
+                                                                }
+                                                                if (beforeBmp != null) {
+                                                                    Image(
+                                                                        bitmap = beforeBmp.asImageBitmap(),
+                                                                        contentDescription = "Фото ДО устранения",
+                                                                        contentScale = ContentScale.Crop,
+                                                                        modifier = Modifier
+                                                                            .fillMaxWidth()
+                                                                            .height(104.dp)
+                                                                            .clip(RoundedCornerShape(8.dp))
+                                                                    )
+                                                                }
+                                                                Text(
+                                                                    text = beforePh.photo.comment.ifBlank { "[ДО] Фиксация дефекта" },
+                                                                    style = MaterialTheme.typography.labelSmall,
+                                                                    maxLines = 2,
+                                                                    overflow = TextOverflow.Ellipsis
+                                                                )
+                                                                Text(
+                                                                    text = "${beforePh.photo.authorName} • ${beforePh.photo.capturedAtText}",
+                                                                    style = MaterialTheme.typography.labelSmall,
+                                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                    maxLines = 1,
+                                                                    overflow = TextOverflow.Ellipsis
+                                                                )
+                                                            } else {
+                                                                Text(
+                                                                    text = "Фото ДО не приложено",
+                                                                    style = MaterialTheme.typography.labelSmall,
+                                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+
+                                                    // ФОТО ПОСЛЕ УСТРАНЕНИЯ
+                                                    Surface(
+                                                        shape = RoundedCornerShape(10.dp),
+                                                        color = Color(0xFF16A34A).copy(alpha = 0.08f),
+                                                        border = BorderStroke(1.dp, Color(0xFF16A34A).copy(alpha = 0.45f)),
+                                                        modifier = Modifier.weight(1f)
+                                                    ) {
+                                                        Column(
+                                                            modifier = Modifier.padding(8.dp),
+                                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                                        ) {
+                                                            Surface(
+                                                                color = Color(0xFF16A34A),
+                                                                shape = RoundedCornerShape(6.dp)
+                                                            ) {
+                                                                Text(
+                                                                    text = "ФОТО ПОСЛЕ УСТРАНЕНИЯ",
+                                                                    style = MaterialTheme.typography.labelSmall,
+                                                                    fontWeight = FontWeight.ExtraBold,
+                                                                    color = Color.White,
+                                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                                )
+                                                            }
+                                                            if (afterPh != null) {
+                                                                val afterBmp = remember(afterPh.photo.id, afterPh.photo.uriString) {
+                                                                    PhotoCaptureUtils.loadBitmapFromUriOrPath(
+                                                                        uriOrPath = afterPh.photo.uriString,
+                                                                        fallbackComment = afterPh.photo.comment,
+                                                                        fallbackAuthor = afterPh.photo.authorName,
+                                                                        fallbackTime = afterPh.photo.capturedAtText,
+                                                                        fallbackGps = afterPh.photo.gpsCoords,
+                                                                        fallbackTaskTitle = taskTitle,
+                                                                        context = context,
+                                                                        photoId = afterPh.photo.id
+                                                                    )
+                                                                }
+                                                                if (afterBmp != null) {
+                                                                    Image(
+                                                                        bitmap = afterBmp.asImageBitmap(),
+                                                                        contentDescription = "Фото ПОСЛЕ устранения",
+                                                                        contentScale = ContentScale.Crop,
+                                                                        modifier = Modifier
+                                                                            .fillMaxWidth()
+                                                                            .height(104.dp)
+                                                                            .clip(RoundedCornerShape(8.dp))
+                                                                    )
+                                                                }
+                                                                Text(
+                                                                    text = afterPh.photo.comment.ifBlank { "[ПОСЛЕ] Устранение дефекта" },
+                                                                    style = MaterialTheme.typography.labelSmall,
+                                                                    maxLines = 2,
+                                                                    overflow = TextOverflow.Ellipsis
+                                                                )
+                                                                Text(
+                                                                    text = "${afterPh.photo.authorName} • ${afterPh.photo.capturedAtText}",
+                                                                    style = MaterialTheme.typography.labelSmall,
+                                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                    maxLines = 1,
+                                                                    overflow = TextOverflow.Ellipsis
+                                                                )
+                                                            } else {
+                                                                Text(
+                                                                    text = "Ожидается повторное фото ПОСЛЕ",
+                                                                    style = MaterialTheme.typography.labelSmall,
+                                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            } else {
+                                                Text(
+                                                    text = "Приложено фотофиксаций: ${taskPhotos.size} шт. (${taskPhotos.first().assigneeFio})",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }

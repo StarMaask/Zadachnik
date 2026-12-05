@@ -2447,8 +2447,12 @@ class EzhednevnikViewModel(
 
     fun createNewTask(draft: TaskDraft) {
         val actor = activeEmployee.value
-        val resolvedAssignees = if (!actor.role.canAssignToOtherEmployees()) {
-            // Рабочий может назначать задания только самому себе
+        val isBoardPlacement = draft.placeOnTaskBoard
+        val boardSubdivision = draft.targetBoardSubdivision.trim()
+            .ifBlank { actor.groupName.trim().ifBlank { "УЭСАиТМ" } }
+
+        val resolvedAssignees = if (isBoardPlacement || !actor.role.canAssignToOtherEmployees()) {
+            // Рабочий может назначать задания только самому себе (или отправлять на Доску заданий участка)
             listOf(actor)
         } else {
             val candidateIds = (draft.assigneeIds + listOfNotNull(draft.assigneeId.takeIf { it.isNotBlank() })).distinct()
@@ -2461,7 +2465,11 @@ class EzhednevnikViewModel(
         val assignee = resolvedAssignees.first()
         val allAssigneeIds = resolvedAssignees.map { it.id }
         val allAssigneeFullNames = resolvedAssignees.map { it.fullName }
-        val allAssigneeShortNames = resolvedAssignees.joinToString(", ") { it.shortName }
+        val allAssigneeShortNames = if (isBoardPlacement) {
+            "Доска заданий ($boardSubdivision)"
+        } else {
+            resolvedAssignees.joinToString(", ") { it.shortName }
+        }
 
         val occurrenceDays = draft.recurrenceRule.generateOccurrenceEpochDays(draft.dueDateEpochDay)
         val firstDay = occurrenceDays.first()
@@ -2518,28 +2526,33 @@ class EzhednevnikViewModel(
         val createdTimeStr = nowText()
         val resolvedGeo = CorporateSeedData.sanitizeSiteOrLocation(
             raw = draft.geoLocation,
-            fallbackSite = assignee.siteName.ifBlank { actor.siteName.ifBlank { _siteName.value } },
-            fallbackSubdivision = assignee.groupName.ifBlank { actor.groupName }
+            fallbackSite = if (isBoardPlacement) actor.siteName.ifBlank { _siteName.value } else assignee.siteName.ifBlank { actor.siteName.ifBlank { _siteName.value } },
+            fallbackSubdivision = if (isBoardPlacement) boardSubdivision else assignee.groupName.ifBlank { actor.groupName }
         )
+        val boardTags = if (isBoardPlacement) {
+            (listOf(TaskDocument.buildBoardTag(boardSubdivision)) + draft.tags).distinct()
+        } else {
+            draft.tags
+        }
         val createdTasks = occurrenceDays.mapIndexed { idx, occEpochDay ->
             val taskId = "task_${UUID.randomUUID().toString().replace("-", "").take(14)}"
-            val historyNote = if (seriesId != null) {
-                "Задача создана (${draft.recurrenceRule.titleRu}, день ${idx + 1} из ${occurrenceDays.size}, исп.: $allAssigneeShortNames)"
-            } else {
-                "Задача создана (исп.: $allAssigneeShortNames, пунктов: ${decodedInitialSubtasks.size}, план: ${SubtaskItem.formatVolumeNumber(resolvedTaskTargetVol)} $resolvedTaskUnit)"
+            val historyNote = when {
+                isBoardPlacement -> "Задание отправлено на Доску заданий участка ($boardSubdivision)"
+                seriesId != null -> "Задача создана (${draft.recurrenceRule.titleRu}, день ${idx + 1} из ${occurrenceDays.size}, исп.: $allAssigneeShortNames)"
+                else -> "Задача создана (исп.: $allAssigneeShortNames, пунктов: ${decodedInitialSubtasks.size}, план: ${SubtaskItem.formatVolumeNumber(resolvedTaskTargetVol)} $resolvedTaskUnit)"
             }
-            TaskDocument(
+            val baseDoc = TaskDocument(
                 id = taskId,
                 userId = effectiveUserId,
                 title = cleanTitle,
                 description = draft.description.trim(),
                 creatorId = actor.id,
                 creatorName = actor.fullName,
-                assigneeId = assignee.id,
-                assigneeName = allAssigneeFullNames.joinToString(", ").take(120),
-                groupId = assignee.groupId,
-                groupName = CorporateSeedData.sanitizeSubdivisionName(assignee.groupName, actor.groupName),
-                siteId = assignee.siteId,
+                assigneeId = if (isBoardPlacement) TaskDocument.UNASSIGNED_BOARD_ASSIGNEE_ID else assignee.id,
+                assigneeName = if (isBoardPlacement) "Свободно на доске ($boardSubdivision)" else allAssigneeFullNames.joinToString(", ").take(120),
+                groupId = if (isBoardPlacement) actor.groupId else assignee.groupId,
+                groupName = if (isBoardPlacement) boardSubdivision else CorporateSeedData.sanitizeSubdivisionName(assignee.groupName, actor.groupName),
+                siteId = if (isBoardPlacement) actor.siteId else assignee.siteId,
                 priority = draft.priority.code,
                 status = TaskStatus.NEW.code,
                 dueDateEpochDay = occEpochDay,
@@ -2553,9 +2566,9 @@ class EzhednevnikViewModel(
                 targetVolume = resolvedTaskTargetVol,
                 completedVolume = 0.0,
                 volumeUnit = resolvedTaskUnit,
-                tags = draft.tags,
+                tags = boardTags,
                 subtaskItems = encodedSubtasks,
-                photoItems = emptyList(),
+                photoItems = draft.photoItems,
                 commentItems = emptyList(),
                 historyItems = listOf(
                     StatusHistoryEntry(
@@ -2566,9 +2579,14 @@ class EzhednevnikViewModel(
                     ).encode()
                 ),
                 geoLocation = resolvedGeo
-            )
-                .withUpdatedVolume(resolvedTaskTargetVol, 0.0, resolvedTaskUnit)
-                .withUpdatedAssignees(allAssigneeIds, allAssigneeFullNames)
+            ).withUpdatedVolume(resolvedTaskTargetVol, 0.0, resolvedTaskUnit)
+
+            val assignedDoc = if (isBoardPlacement) {
+                baseDoc
+            } else {
+                baseDoc.withUpdatedAssignees(allAssigneeIds, allAssigneeFullNames)
+            }
+            assignedDoc
                 .let { if (seriesId != null) it.withRecurrenceSeries(seriesId, draft.recurrenceRule) else it }
                 .withUpdatedRevision()
         }
@@ -2584,50 +2602,59 @@ class EzhednevnikViewModel(
                 eventKey = "local_assign_${firstTask.id}",
                 taskId = firstTask.id,
                 type = TaskNotificationType.TASK_ASSIGNED,
-                title = "Назначена задача",
-                body = "«$cleanTitle» • Исполнитель: $allAssigneeShortNames • Срок: ${ReportDocumentGenerator.formatEpochDay(firstDay)} до ${firstTask.deadlineTime}"
+                title = if (isBoardPlacement) "Новое задание на Доске ($boardSubdivision)" else "Назначена задача",
+                body = "«$cleanTitle» • ${if (isBoardPlacement) "Участок: $boardSubdivision" else "Исполнитель: $allAssigneeShortNames"} • Срок: ${ReportDocumentGenerator.formatEpochDay(firstDay)} до ${firstTask.deadlineTime}"
             )
         )
         _searchQuery.value = ""
         _selectedCalendarEpochDay.value = firstDay
 
         // Автоматически переключаем вкладку фильтра так, чтобы созданная задача сразу была видна в списке
-        when {
-            _selectedFilter.value == TaskFilterTab.CALENDAR_DATE -> {
-                _selectedCalendarEpochDay.value = firstDay
-            }
-            firstDay == _currentEpochDay.value && _selectedFilter.value == TaskFilterTab.TODAY -> {
-                // остаёмся на «Сегодня»
-            }
-            firstDay == _currentEpochDay.value + 1L && _selectedFilter.value == TaskFilterTab.TOMORROW -> {
-                // остаёмся на «Завтра»
-            }
-            firstDay == _currentEpochDay.value -> {
-                if (_selectedFilter.value != TaskFilterTab.ALL) {
-                    _selectedFilter.value = TaskFilterTab.TODAY
+        if (!isBoardPlacement) {
+            when {
+                _selectedFilter.value == TaskFilterTab.CALENDAR_DATE -> {
+                    _selectedCalendarEpochDay.value = firstDay
                 }
-            }
-            firstDay == _currentEpochDay.value + 1L -> {
-                if (_selectedFilter.value != TaskFilterTab.ALL) {
-                    _selectedFilter.value = TaskFilterTab.TOMORROW
+                firstDay == _currentEpochDay.value && _selectedFilter.value == TaskFilterTab.TODAY -> {
+                    // остаёмся на «Сегодня»
                 }
-            }
-            else -> {
-                _selectedFilter.value = TaskFilterTab.CALENDAR_DATE
+                firstDay == _currentEpochDay.value + 1L && _selectedFilter.value == TaskFilterTab.TOMORROW -> {
+                    // остаёмся на «Завтра»
+                }
+                firstDay == _currentEpochDay.value -> {
+                    if (_selectedFilter.value != TaskFilterTab.ALL) {
+                        _selectedFilter.value = TaskFilterTab.TODAY
+                    }
+                }
+                firstDay == _currentEpochDay.value + 1L -> {
+                    if (_selectedFilter.value != TaskFilterTab.ALL) {
+                        _selectedFilter.value = TaskFilterTab.TOMORROW
+                    }
+                }
+                else -> {
+                    _selectedFilter.value = TaskFilterTab.CALENDAR_DATE
+                }
             }
         }
 
-        _bannerMessage.value = if (createdTasks.size > 1) {
-            val rangeStr = "${ReportDocumentGenerator.formatEpochDay(firstDay)} – ${ReportDocumentGenerator.formatEpochDay(occurrenceDays.last())}"
-            if (isCloudAuthenticated) {
-                "Создано ${createdTasks.size} задач (${draft.recurrenceRule.titleRu}: $rangeStr)"
-            } else {
-                "Создано ${createdTasks.size} задач в календаре ($rangeStr) — подключите Google для синхронизации"
+        _bannerMessage.value = when {
+            isBoardPlacement -> {
+                "Задание «$cleanTitle» отправлено на Доску заданий участка ($boardSubdivision)"
             }
-        } else if (isCloudAuthenticated) {
-            "Задача «$cleanTitle» назначена (${ReportDocumentGenerator.formatEpochDay(firstDay)}, исп.: $allAssigneeShortNames)"
-        } else {
-            "Задача «$cleanTitle» сохранена на устройстве — подключите Google для отправки команде"
+            createdTasks.size > 1 -> {
+                val rangeStr = "${ReportDocumentGenerator.formatEpochDay(firstDay)} – ${ReportDocumentGenerator.formatEpochDay(occurrenceDays.last())}"
+                if (isCloudAuthenticated) {
+                    "Создано ${createdTasks.size} задач (${draft.recurrenceRule.titleRu}: $rangeStr)"
+                } else {
+                    "Создано ${createdTasks.size} задач в календаре ($rangeStr) — подключите Google для синхронизации"
+                }
+            }
+            isCloudAuthenticated -> {
+                "Задача «$cleanTitle» назначена (${ReportDocumentGenerator.formatEpochDay(firstDay)}, исп.: $allAssigneeShortNames)"
+            }
+            else -> {
+                "Задача «$cleanTitle» сохранена на устройстве — подключите Google для отправки команде"
+            }
         }
 
         viewModelScope.launch {
@@ -2638,12 +2665,15 @@ class EzhednevnikViewModel(
                         draft = draft.copy(
                             title = cleanTitle,
                             dueDateEpochDay = firstDay,
-                            assigneeId = assignee.id,
-                            assigneeIds = allAssigneeIds,
+                            assigneeId = firstTask.assigneeId,
+                            assigneeIds = if (isBoardPlacement) emptyList() else allAssigneeIds,
                             targetVolume = resolvedTaskTargetVol,
                             volumeUnit = resolvedTaskUnit,
                             subtasks = encodedSubtasks,
-                            tags = firstTask.tags
+                            tags = firstTask.tags,
+                            placeOnTaskBoard = isBoardPlacement,
+                            targetBoardSubdivision = boardSubdivision,
+                            photoItems = firstTask.photoItems
                         ),
                         resolvedAssignee = assignee,
                         customTaskId = firstTask.id,
@@ -3117,22 +3147,6 @@ class EzhednevnikViewModel(
             fallbackSite = actor.siteName.ifBlank { _siteName.value },
             fallbackSubdivision = actor.groupName
         )
-        val newPhotoItems = items.mapIndexed { idx, (uriString, comment) ->
-            val photoId = "ph_${baseMillis + idx}_${(100..999).random()}"
-            val cloudSyncedUri = PhotoCaptureUtils.attachCloudDocId(
-                PhotoCaptureUtils.ensureCloudSyncedUriString(uriString, photoId),
-                photoId
-            )
-            PhotoReportItem(
-                id = photoId,
-                uriString = cloudSyncedUri,
-                authorId = actor.id,
-                authorName = actor.shortName,
-                capturedAtText = nowStr,
-                gpsCoords = cleanPhotoGps,
-                comment = comment.ifBlank { "Фотофиксация выполнения" }
-            )
-        }
         val existingUpgraded = currentTask.decodedPhotos().map { ph ->
             val synced = PhotoCaptureUtils.ensureCloudSyncedUriString(ph.uriString, ph.id)
             ph.copy(
@@ -3144,9 +3158,68 @@ class EzhednevnikViewModel(
                 )
             )
         }
+        val hasExistingBeforePhoto = existingUpgraded.any { it.detectedStage == PhotoReportStage.BEFORE }
+        val isDefectTask = currentTask.isDefectEliminationTask
+        val newPhotoItems = items.mapIndexed { idx, (uriString, comment) ->
+            val photoId = "ph_${baseMillis + idx}_${(100..999).random()}"
+            val cloudSyncedUri = PhotoCaptureUtils.attachCloudDocId(
+                PhotoCaptureUtils.ensureCloudSyncedUriString(uriString, photoId),
+                photoId
+            )
+            val rawStage = PhotoReportItem(
+                id = photoId,
+                uriString = cloudSyncedUri,
+                authorId = actor.id,
+                authorName = actor.shortName,
+                capturedAtText = nowStr,
+                gpsCoords = cleanPhotoGps,
+                comment = comment
+            ).detectedStage
+            val resolvedComment = when {
+                rawStage != PhotoReportStage.GENERAL -> comment
+                hasExistingBeforePhoto -> {
+                    PhotoReportItem.formatCommentWithStage(
+                        rawComment = comment.ifBlank { "Устранение дефекта выполнено" },
+                        stage = PhotoReportStage.AFTER,
+                        fallbackIndex = existingUpgraded.size + idx + 1
+                    )
+                }
+                isDefectTask && existingUpgraded.isEmpty() && idx == 0 -> {
+                    PhotoReportItem.formatCommentWithStage(
+                        rawComment = comment.ifBlank { "Фиксация дефекта" },
+                        stage = PhotoReportStage.BEFORE,
+                        fallbackIndex = 1
+                    )
+                }
+                isDefectTask -> {
+                    PhotoReportItem.formatCommentWithStage(
+                        rawComment = comment.ifBlank { "Устранение дефекта выполнено" },
+                        stage = PhotoReportStage.AFTER,
+                        fallbackIndex = existingUpgraded.size + idx + 1
+                    )
+                }
+                else -> comment.ifBlank { "Фотофиксация выполнения" }
+            }
+            PhotoReportItem(
+                id = photoId,
+                uriString = cloudSyncedUri,
+                authorId = actor.id,
+                authorName = actor.shortName,
+                capturedAtText = nowStr,
+                gpsCoords = cleanPhotoGps,
+                comment = resolvedComment
+            )
+        }
         val allDecodedPhotos = (existingUpgraded + newPhotoItems)
             .sortedWith(
-                compareBy<PhotoReportItem> { extractPhotoSortEpoch(it) }
+                compareBy<PhotoReportItem> {
+                    when (it.detectedStage) {
+                        PhotoReportStage.BEFORE -> 0
+                        PhotoReportStage.GENERAL -> 1
+                        PhotoReportStage.AFTER -> 2
+                    }
+                }
+                    .thenBy { extractPhotoSortEpoch(it) }
                     .thenBy { it.capturedAtText }
                     .thenBy { it.id }
             )
@@ -4379,13 +4452,25 @@ class EzhednevnikViewModel(
         requiredZip: String,
         priority: TaskPriority,
         sourceTask: TaskDocument? = null,
-        convertToTomorrowTaskImmediately: Boolean = false
+        sendToBoardImmediately: Boolean = true,
+        convertToTomorrowTaskImmediately: Boolean = false,
+        photoItems: List<String> = emptyList()
     ) {
         val actor = activeEmployee.value
+        val normalizedBeforePhotos = photoItems.map { raw ->
+            val decoded = PhotoReportItem.decode(raw)
+            if (decoded.detectedStage == PhotoReportStage.BEFORE) {
+                raw
+            } else {
+                decoded.withStageTag(PhotoReportStage.BEFORE).encode()
+            }
+        }
+        val firstPhotoUri = normalizedBeforePhotos.firstOrNull()?.let { PhotoReportItem.decode(it).uriString }.orEmpty()
         val newEntry = EquipmentDefectEntry(
             id = "def_${System.currentTimeMillis()}_${(100..999).random()}",
             equipmentNode = equipmentNode.trim().ifBlank { "Узел оборудования" },
             serviceTag = serviceTag.trim().ifBlank { "УЭСАиТМ" },
+            siteName = actor.siteName.ifBlank { _siteName.value },
             title = title.trim().ifBlank { "Замечание по оборудованию" },
             description = description.trim(),
             requiredZip = requiredZip.trim(),
@@ -4395,7 +4480,10 @@ class EzhednevnikViewModel(
             reportedByName = actor.shortName,
             reportedEpochDay = _currentEpochDay.value,
             sourceTaskId = sourceTask?.id.orEmpty(),
-            sourceTaskTitle = sourceTask?.title.orEmpty()
+            sourceTaskTitle = sourceTask?.title.orEmpty(),
+            photoUri = firstPhotoUri,
+            photoItems = normalizedBeforePhotos,
+            createdAtText = nowText()
         )
         val updatedList = listOf(newEntry) + _defectJournal.value
         persistDefectJournal(updatedList)
@@ -4406,11 +4494,37 @@ class EzhednevnikViewModel(
             targetId = newEntry.id,
             details = "Зафиксирован дефект [${newEntry.equipmentNode}]: ${newEntry.title}"
         )
-        if (convertToTomorrowTaskImmediately) {
-            convertDefectToTomorrowTask(newEntry, actor)
-        } else {
-            _bannerMessage.value = "Дефект по узлу «${newEntry.equipmentNode}» добавлен в Журнал дефектов и ЗИП"
+        when {
+            convertToTomorrowTaskImmediately -> {
+                convertDefectToTomorrowTask(newEntry, actor)
+            }
+            sendToBoardImmediately -> {
+                sendDefectToTaskBoard(newEntry)
+            }
+            else -> {
+                _bannerMessage.value = "Дефект по узлу «${newEntry.equipmentNode}» добавлен в Журнал дефектов и ЗИП"
+            }
         }
+    }
+
+    fun sendDefectToTaskBoard(defect: EquipmentDefectEntry) {
+        val boardDraft = defect.toTaskBoardDraft(
+            targetEpochDay = _currentEpochDay.value,
+            overrideSiteName = defect.siteName.ifBlank { _siteName.value }
+        )
+        createNewTask(boardDraft)
+        val updatedList = _defectJournal.value.map { entry ->
+            if (entry.id == defect.id) {
+                entry.copy(
+                    status = EquipmentDefectStatus.ON_BOARD,
+                    linkedPlanTaskId = "board_${_currentEpochDay.value}_${defect.id.takeLast(6)}"
+                )
+            } else {
+                entry
+            }
+        }
+        persistDefectJournal(updatedList)
+        _bannerMessage.value = "Дефект «${defect.equipmentNode}» отправлен на Доску заданий участка (${defect.serviceTag})"
     }
 
     fun convertDefectToTomorrowTask(
@@ -4436,6 +4550,113 @@ class EzhednevnikViewModel(
         }
         persistDefectJournal(updatedList)
         _bannerMessage.value = "Дефект «${defect.equipmentNode}» переведён в план на завтра (${targetAssignee.shortName})"
+    }
+
+    fun claimTaskFromBoard(task: TaskDocument) {
+        val currentTask = findTaskById(task.id) ?: task
+        val actor = activeEmployee.value
+        if (!currentTask.isAvailableOnBoardForEmployee(actor, availableEmployees.value)) {
+            _bannerMessage.value = "Это задание относится к другому участку (${currentTask.boardTargetSiteLabel})"
+            return
+        }
+        val historyEntry = StatusHistoryEntry(
+            timestampText = nowText(),
+            actorName = actor.shortName,
+            statusCode = TaskStatus.IN_PROGRESS.code,
+            note = "Взял задание с Доски заданий участка и приступил к выполнению"
+        ).encode()
+        val claimedTask = currentTask
+            .withoutTaskBoardTag()
+            .copy(
+                assigneeId = actor.id,
+                assigneeName = actor.fullName,
+                groupId = actor.groupId,
+                groupName = CorporateSeedData.sanitizeSubdivisionName(actor.groupName, currentTask.groupName),
+                siteId = actor.siteId,
+                status = TaskStatus.IN_PROGRESS.code,
+                historyItems = currentTask.historyItems + historyEntry
+            )
+            .withUpdatedAssignees(listOf(actor.id), listOf(actor.fullName))
+            .withUpdatedRevision()
+
+        markTaskPendingCloudSync(claimedTask.id)
+        upsertLocalTask(claimedTask)
+        appendLocalAudit(
+            actor = actor,
+            actionType = "CLAIM_BOARD_TASK",
+            targetType = "TASK",
+            targetId = claimedTask.id,
+            details = "Сотрудник ${actor.shortName} взял с Доски заданий задачу «${claimedTask.title}» в работу"
+        )
+        _bannerMessage.value = "Вы взяли задание «${claimedTask.title}» в работу!"
+        viewModelScope.launch {
+            if (isCloudAuthenticated) {
+                val res = repository.upsertTaskInFirestore(claimedTask)
+                if (res.isSuccess) clearTaskPendingCloudSync(claimedTask.id)
+            }
+        }
+    }
+
+    fun adminAssignBoardTaskToPlan(
+        task: TaskDocument,
+        assigneeIds: List<String>,
+        targetEpochDay: Long,
+        deadlineTime: String
+    ) {
+        val currentTask = findTaskById(task.id) ?: task
+        val actor = activeEmployee.value
+        if (!actor.role.isAdminOrHead) {
+            _bannerMessage.value = "Определять задания с доски в план работ и назначать исполнителя может только Администратор"
+            return
+        }
+        val resolvedAssignees = resolveOrCreateEmployees(
+            selectedIds = assigneeIds,
+            customNamesRaw = ""
+        ).ifEmpty { listOf(actor) }
+        val primaryAssignee = resolvedAssignees.first()
+        val allIds = resolvedAssignees.map { it.id }
+        val allFullNames = resolvedAssignees.map { it.fullName }
+        val allShortNames = resolvedAssignees.joinToString(", ") { it.shortName }
+        val dateLabel = ReportDocumentGenerator.formatEpochDay(targetEpochDay)
+        val historyEntry = StatusHistoryEntry(
+            timestampText = nowText(),
+            actorName = actor.shortName,
+            statusCode = TaskStatus.NEW.code,
+            note = "Администратор определил задание с Доски в план работ на $dateLabel (исп.: $allShortNames)"
+        ).encode()
+
+        val scheduledTask = currentTask
+            .withoutTaskBoardTag()
+            .copy(
+                assigneeId = primaryAssignee.id,
+                assigneeName = allFullNames.joinToString(", ").take(120),
+                groupId = primaryAssignee.groupId,
+                groupName = CorporateSeedData.sanitizeSubdivisionName(primaryAssignee.groupName, currentTask.groupName),
+                siteId = primaryAssignee.siteId,
+                dueDateEpochDay = targetEpochDay,
+                deadlineTime = deadlineTime.ifBlank { currentTask.deadlineTime.ifBlank { "18:00" } },
+                status = TaskStatus.NEW.code,
+                historyItems = currentTask.historyItems + historyEntry
+            )
+            .withUpdatedAssignees(allIds, allFullNames)
+            .withUpdatedRevision()
+
+        markTaskPendingCloudSync(scheduledTask.id)
+        upsertLocalTask(scheduledTask)
+        appendLocalAudit(
+            actor = actor,
+            actionType = "ASSIGN_BOARD_TASK_TO_PLAN",
+            targetType = "TASK",
+            targetId = scheduledTask.id,
+            details = "Администратор определил задание «${scheduledTask.title}» в план работ на $dateLabel (исп.: $allShortNames)"
+        )
+        _bannerMessage.value = "Задание «${scheduledTask.title}» определено в план работ на $dateLabel (исп.: $allShortNames)"
+        viewModelScope.launch {
+            if (isCloudAuthenticated) {
+                val res = repository.upsertTaskInFirestore(scheduledTask)
+                if (res.isSuccess) clearTaskPendingCloudSync(scheduledTask.id)
+            }
+        }
     }
 
     fun markEquipmentDefectResolved(defectId: String) {

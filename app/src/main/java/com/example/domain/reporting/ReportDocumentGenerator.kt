@@ -20,6 +20,7 @@ import com.example.data.model.CorporateEmployee
 import com.example.data.model.CorporateRole
 import com.example.data.model.ExportFormat
 import com.example.data.model.PhotoReportItem
+import com.example.data.model.PhotoReportStage
 import com.example.data.model.ReportTemplateDocument
 import com.example.data.model.ReportType
 import com.example.data.model.SheetLayout
@@ -784,10 +785,19 @@ object ReportDocumentGenerator {
                     fallbackSite = matchedEmp?.siteName?.ifBlank { cleanActorSite } ?: cleanActorSite,
                     fallbackSubdivision = cleanSub
                 )
+                val hasBeforeAfterPair = t.isDefectEliminationTask || (t.hasBeforePhoto && t.hasAfterPhoto)
                 t.decodedPhotos()
                     .filter { ph ->
                         !isStrictPhotoPeriodFilter ||
-                            photoMatchesEpochDayRange(ph, t.dueDateEpochDay, reportStartDay, reportEndDay)
+                            photoMatchesEpochDayRange(ph, t.dueDateEpochDay, reportStartDay, reportEndDay) ||
+                            (hasBeforeAfterPair && ph.detectedStage == PhotoReportStage.BEFORE)
+                    }
+                    .sortedBy { ph ->
+                        when (ph.detectedStage) {
+                            PhotoReportStage.BEFORE -> 0
+                            PhotoReportStage.AFTER -> 1
+                            PhotoReportStage.GENERAL -> 2
+                        }
                     }
                     .map { ph ->
                         val sanitizedPhoto = ph.copy(
@@ -1271,8 +1281,13 @@ object ReportDocumentGenerator {
                     ""
                 }
                 val cardTextMaxW = (cardRight - cardLeft) - 24f
+                val stageTitlePrefix = when (photo.detectedStage) {
+                    PhotoReportStage.BEFORE -> "[ФОТО ДО УСТРАНЕНИЯ] "
+                    PhotoReportStage.AFTER -> "[ФОТО ПОСЛЕ УСТРАНЕНИЯ] "
+                    PhotoReportStage.GENERAL -> ""
+                }
                 val pTitleLines = wrapTextToLines(
-                    "Фото #$globalIndex из ${photos.size}  •  ${photo.authorName.ifBlank { executor }}  •  ${photo.capturedAtText}$resLabel",
+                    "${stageTitlePrefix}Фото #$globalIndex из ${photos.size}  •  ${photo.authorName.ifBlank { executor }}  •  ${photo.capturedAtText}$resLabel",
                     cardTitlePaint,
                     cardTextMaxW
                 )
@@ -1474,9 +1489,11 @@ object ReportDocumentGenerator {
                 fallbackSubdivision = resolvedSubdivision
             )
 
+            val hasBeforeAfterPair = task.isDefectEliminationTask || (task.hasBeforePhoto && task.hasAfterPhoto)
             val relevantPhotoCount = if (sectionKind == ReportSectionKind.DAILY_FACT_REPORT) {
                 task.decodedPhotos().count { ph ->
-                    photoMatchesEpochDayRange(ph, task.dueDateEpochDay, reportStartDay, reportEndDay)
+                    photoMatchesEpochDayRange(ph, task.dueDateEpochDay, reportStartDay, reportEndDay) ||
+                        (hasBeforeAfterPair && ph.detectedStage == PhotoReportStage.BEFORE)
                 }
             } else {
                 task.photoItems.size
@@ -1484,6 +1501,8 @@ object ReportDocumentGenerator {
 
             val photoText = if (!includePhotos) {
                 "Скрыто (без фото)"
+            } else if (task.hasBeforePhoto && task.hasAfterPhoto) {
+                "ДО и ПОСЛЕ ($relevantPhotoCount/${task.minPhotoCount} фото)"
             } else if (task.requiresPhotoReport) {
                 "$relevantPhotoCount/${task.minPhotoCount} фото"
             } else {
@@ -2286,7 +2305,12 @@ object ReportDocumentGenerator {
                         canvas.drawBitmap(bmp, null, dstRect, bitmapPaint)
                     }
 
-                    val titleWrapped = wrapTextToLines("${globalIdx + 1}. ${item.taskTitle}", cellBoldPaint, captionMaxW)
+                    val stageBadge = when (item.photo.detectedStage) {
+                        PhotoReportStage.BEFORE -> "[ФОТО ДО УСТРАНЕНИЯ] "
+                        PhotoReportStage.AFTER -> "[ФОТО ПОСЛЕ УСТРАНЕНИЯ] "
+                        PhotoReportStage.GENERAL -> ""
+                    }
+                    val titleWrapped = wrapTextToLines("${globalIdx + 1}. $stageBadge${item.taskTitle}", cellBoldPaint, captionMaxW)
                     val authorAndLocWrapped = wrapTextToLines(
                         "${item.assigneeFio} • ${item.photo.capturedAtText} • ${item.photo.gpsCoords}",
                         metaPaint,

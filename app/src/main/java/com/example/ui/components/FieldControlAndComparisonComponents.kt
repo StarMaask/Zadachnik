@@ -1,6 +1,11 @@
 package com.example.ui.components
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -22,24 +27,32 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Assignment
 import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Compare
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Event
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -64,6 +77,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -76,14 +90,17 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.core.content.ContextCompat
 import com.example.data.model.CorporateEmployee
 import com.example.data.model.EquipmentDefectEntry
 import com.example.data.model.EquipmentDefectStatus
@@ -92,7 +109,9 @@ import com.example.data.model.PhotoReportStage
 import com.example.data.model.TaskDocument
 import com.example.data.model.TaskPriority
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import kotlin.math.roundToInt
 
 /**
@@ -655,7 +674,159 @@ fun BeforeAfterPhotoComparisonDialog(
 }
 
 /**
- * Диалог быстрой фиксации дефекта и требуемого ЗИП прямо из карточки задачи или во время обхода.
+ * Полоса миниатюр фотографий дефекта или задания с кнопкой полноэкранного просмотра (зум, панорамирование, сохранение).
+ */
+@Composable
+fun DefectPhotoThumbnailsRow(
+    photos: List<PhotoReportItem>,
+    titleForViewer: String,
+    authorForViewer: String,
+    onOpenPhotoPreview: (PhotoReportItem) -> Unit,
+    onRemovePhoto: ((String) -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    if (photos.isEmpty()) return
+
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "📸 Фотофиксация дефекта (${photos.size})",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                OutlinedButton(
+                    onClick = { onOpenPhotoPreview(photos.first()) },
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    border = BorderStroke(1.dp, Color(0xFF0284C7)),
+                    modifier = Modifier
+                        .heightIn(min = 34.dp)
+                        .testTag("view_defect_photos_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Visibility,
+                        contentDescription = "Просмотреть фото",
+                        tint = Color(0xFF0284C7),
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = "Просмотреть фото",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF0284C7)
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                photos.forEachIndexed { index, item ->
+                    var thumbBitmap by remember(item.id, item.uriString) { mutableStateOf<Bitmap?>(null) }
+                    LaunchedEffect(item.id, item.uriString) {
+                        thumbBitmap = withContext(Dispatchers.IO) {
+                            PhotoCaptureUtils.loadBitmapFromUriOrPath(
+                                uriOrPath = item.uriString,
+                                fallbackComment = item.comment,
+                                fallbackAuthor = item.authorName.ifBlank { authorForViewer },
+                                fallbackTime = item.capturedAtText,
+                                fallbackGps = item.gpsCoords,
+                                fallbackTaskTitle = titleForViewer,
+                                context = context,
+                                photoId = item.id
+                            )
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .size(width = 106.dp, height = 82.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color(0xFF0F172A))
+                            .border(1.dp, Color(0xFF38BDF8).copy(alpha = 0.65f), RoundedCornerShape(10.dp))
+                            .clickable { onOpenPhotoPreview(item) }
+                            .testTag("defect_photo_thumb_$index")
+                    ) {
+                        val bmp = thumbBitmap
+                        if (bmp != null) {
+                            Image(
+                                bitmap = bmp.asImageBitmap(),
+                                contentDescription = "Фото дефекта #${index + 1}",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier.fillMaxSize(),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "Фото #${index + 1}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White
+                                )
+                            }
+                        }
+
+                        Surface(
+                            color = Color(0xCC0F172A),
+                            shape = RoundedCornerShape(bottomEnd = 8.dp),
+                            modifier = Modifier.align(Alignment.TopStart)
+                        ) {
+                            Text(
+                                text = "#${index + 1}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+
+                        if (onRemovePhoto != null) {
+                            IconButton(
+                                onClick = { onRemovePhoto(item.id) },
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(2.dp)
+                                    .size(24.dp)
+                                    .background(Color(0xCC991B1B), CircleShape)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Удалить фото",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Диалог быстрой фиксации дефекта и требуемого ЗИП с фотофиксацией (камера/галерея),
+ * полноэкранным просмотром фото и отправкой задания на «Доску заданий участка» по умолчанию.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -670,28 +841,29 @@ fun QuickReportDefectDialog(
         description: String,
         requiredZip: String,
         priority: TaskPriority,
-        convertToTomorrowTaskImmediately: Boolean
+        sendToBoardImmediately: Boolean,
+        photoItems: List<String>
     ) -> Unit
 ) {
-    val nodePresets = remember {
-        listOf(
-            "ШУ-3 • Клеммник X4",
-            "МНА-2 • Подшипниковый узел",
-            "Датчик Метран-150",
-            "Задвижка №14 • Электропривод",
-            "Кабельная эстакада • Лоток КВВГ",
-            "ПЛК САиТМ • Модуль AI 4-20 мА"
-        )
-    }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val focusManager = LocalFocusManager.current
     val serviceOptions = remember { listOf("УЭСАиТМ", "ОГЭ", "ОГМ", "ОЭН") }
 
     var equipmentNode by remember(sourceTask) {
         mutableStateOf(
-            sourceTask?.tags?.firstOrNull { it.isNotBlank() }
-                ?: "ШУ-3 • Клеммник X4"
+            sourceTask?.geoLocation?.takeIf { it.isNotBlank() }
+                ?: sourceTask?.visibleTags?.firstOrNull { it.isNotBlank() }
+                ?: ""
         )
     }
-    var selectedService by remember { mutableStateOf("УЭСАиТМ") }
+    var selectedService by remember(currentUser) {
+        val defaultSrv = serviceOptions.firstOrNull {
+            currentUser.groupName.contains(it, ignoreCase = true) ||
+                currentUser.siteName.contains(it, ignoreCase = true)
+        } ?: "УЭСАиТМ"
+        mutableStateOf(defaultSrv)
+    }
     var defectTitle by remember(sourceTask) {
         mutableStateOf(
             if (sourceTask != null) "Замечание при обходе: ${sourceTask.title.take(45)}" else ""
@@ -701,230 +873,485 @@ fun QuickReportDefectDialog(
     var requiredZip by remember { mutableStateOf("") }
     var selectedPriority by remember { mutableStateOf(TaskPriority.HIGH) }
 
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(
-            shape = RoundedCornerShape(22.dp),
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 6.dp,
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("quick_report_defect_dialog")
-        ) {
-            Column(
-                modifier = Modifier
-                    .padding(18.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Build,
-                            contentDescription = null,
-                            tint = Color(0xFFD97706)
+    var capturedPhotos by remember { mutableStateOf<List<PhotoReportItem>>(emptyList()) }
+    var isProcessingPhoto by remember { mutableStateOf(false) }
+    var photoStatusMessage by remember { mutableStateOf<String?>(null) }
+    var pendingCameraTempFile by remember { mutableStateOf<File?>(null) }
+    var selectedPhotoForPreview by remember { mutableStateOf<PhotoReportItem?>(null) }
+
+    val cameraLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { success ->
+        val capturedFile = pendingCameraTempFile
+        pendingCameraTempFile = null
+        if (success && capturedFile != null && capturedFile.exists() && capturedFile.length() > 0L) {
+            isProcessingPhoto = true
+            photoStatusMessage = null
+            val nodeTitle = equipmentNode.trim().ifBlank { "Дефект оборудования" }
+            val commentText = "[ДО] Фотофиксация дефекта: ${defectTitle.trim().ifBlank { nodeTitle }}"
+            val gpsLabel = currentUser.siteName.ifBlank { selectedService }
+            scope.launch {
+                val savedPath = withContext(Dispatchers.IO) {
+                    PhotoCaptureUtils.saveCameraFileWithStamp(
+                        context = context,
+                        capturedFile = capturedFile,
+                        taskTitle = "Дефект: $nodeTitle",
+                        authorName = currentUser.shortName.ifBlank { currentUser.fullName },
+                        gpsCoords = gpsLabel,
+                        comment = commentText
+                    )
+                }
+                isProcessingPhoto = false
+                if (savedPath != null) {
+                    val newItem = PhotoReportItem(
+                        id = "def_ph_${System.currentTimeMillis()}_${capturedPhotos.size + 1}",
+                        uriString = savedPath,
+                        authorId = currentUser.id,
+                        authorName = currentUser.shortName.ifBlank { currentUser.fullName },
+                        capturedAtText = PhotoCaptureUtils.nowStampText(),
+                        gpsCoords = gpsLabel,
+                        comment = commentText
+                    )
+                    capturedPhotos = capturedPhotos + newItem
+                } else {
+                    photoStatusMessage = "Не удалось обработать снимок с камеры"
+                }
+            }
+        } else {
+            runCatching { capturedFile?.delete() }
+        }
+    }
+
+    val openNativeCamera: () -> Unit = {
+        runCatching {
+            val tempFile = PhotoCaptureUtils.createTempCameraCaptureFile(context)
+            val uri = PhotoCaptureUtils.getFileProviderUri(context, tempFile)
+            pendingCameraTempFile = tempFile
+            photoStatusMessage = null
+            cameraLauncher.launch(uri)
+        }.onFailure {
+            pendingCameraTempFile = null
+            photoStatusMessage = "Не удалось запустить камеру устройства"
+        }
+    }
+
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            openNativeCamera()
+        } else {
+            photoStatusMessage = "Разрешите доступ к камере или выберите фото дефекта из галереи"
+        }
+    }
+
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 6)
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            isProcessingPhoto = true
+            photoStatusMessage = null
+            val nodeTitle = equipmentNode.trim().ifBlank { "Дефект оборудования" }
+            val gpsLabel = currentUser.siteName.ifBlank { selectedService }
+            val authorLabel = currentUser.shortName.ifBlank { currentUser.fullName }
+            val baseTitle = defectTitle.trim().ifBlank { nodeTitle }
+            scope.launch {
+                val addedItems = withContext(Dispatchers.IO) {
+                    uris.mapIndexedNotNull { idx, uri ->
+                        val commentText = "[ДО] Фотофиксация дефекта #${capturedPhotos.size + idx + 1}: $baseTitle"
+                        val savedPath = PhotoCaptureUtils.savePickedUriWithStamp(
+                            context = context,
+                            contentUri = uri,
+                            taskTitle = "Дефект: $nodeTitle",
+                            authorName = authorLabel,
+                            gpsCoords = gpsLabel,
+                            comment = commentText
                         )
-                        Column {
-                            Text(
-                                text = "Зафиксировать дефект и ЗИП",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.ExtraBold
-                            )
-                            Text(
-                                text = "Полевой журнал замечаний по оборудованию участка",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                        savedPath?.let {
+                            PhotoReportItem(
+                                id = "def_ph_${System.currentTimeMillis()}_${capturedPhotos.size + idx + 1}",
+                                uriString = it,
+                                authorId = currentUser.id,
+                                authorName = authorLabel,
+                                capturedAtText = PhotoCaptureUtils.nowStampText(),
+                                gpsCoords = gpsLabel,
+                                comment = commentText
                             )
                         }
                     }
-                    IconButton(onClick = onDismiss) {
-                        Icon(imageVector = Icons.Default.Close, contentDescription = "Закрыть")
-                    }
                 }
-
-                Text(
-                    text = "Быстрый выбор узла оборудования:",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold
-                )
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    nodePresets.forEach { preset ->
-                        FilterChip(
-                            selected = equipmentNode == preset,
-                            onClick = { equipmentNode = preset },
-                            label = { Text(preset, style = MaterialTheme.typography.labelSmall) }
-                        )
-                    }
+                isProcessingPhoto = false
+                if (addedItems.isNotEmpty()) {
+                    capturedPhotos = capturedPhotos + addedItems
+                } else {
+                    photoStatusMessage = "Не удалось загрузить выбранное изображение"
                 }
+            }
+        }
+    }
 
-                OutlinedTextField(
-                    value = equipmentNode,
-                    onValueChange = { equipmentNode = it },
-                    label = { Text("Узел / агрегат / шкаф / датчик") },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("defect_node_input")
-                )
-
-                Text(
-                    text = "Служба эксплуатации:",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    serviceOptions.forEach { srv ->
-                        FilterChip(
-                            selected = selectedService == srv,
-                            onClick = { selectedService = srv },
-                            label = { Text(srv) }
-                        )
-                    }
-                }
-
-                OutlinedTextField(
-                    value = defectTitle,
-                    onValueChange = { defectTitle = it },
-                    label = { Text("Суть дефекта / неисправности") },
-                    placeholder = { Text("Напр.: Ослабление клеммы X4:12, подтекание сальника...") },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("defect_title_input")
-                )
-
-                OutlinedTextField(
-                    value = requiredZip,
-                    onValueChange = { requiredZip = it },
-                    label = { Text("Требуемый ЗИП и расходные материалы") },
-                    placeholder = { Text("Напр.: Клемма WAGO 2.5 мм² — 2 шт., ввод М20х1.5 Ex d...") },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("defect_zip_input")
-                )
-
-                OutlinedTextField(
-                    value = defectDescription,
-                    onValueChange = { defectDescription = it },
-                    label = { Text("Подробности осмотра и рекомендации") },
-                    minLines = 2,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("defect_description_input")
-                )
-
-                Text(
-                    text = "Приоритет устранения:",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    TaskPriority.entries.forEach { prio ->
-                        FilterChip(
-                            selected = selectedPriority == prio,
-                            onClick = { selectedPriority = prio },
-                            label = { Text(prio.titleRu, style = MaterialTheme.typography.labelSmall) }
-                        )
-                    }
-                }
-
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .systemBarsPadding()
+                .imePadding()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 6.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("quick_report_defect_dialog")
+            ) {
                 Column(
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Button(
-                        onClick = {
-                            if (defectTitle.isNotBlank() && equipmentNode.isNotBlank()) {
-                                onSaveDefect(
-                                    equipmentNode.trim(),
-                                    selectedService,
-                                    defectTitle.trim(),
-                                    defectDescription.trim(),
-                                    requiredZip.trim(),
-                                    selectedPriority,
-                                    false
+                    // Фиксированная шапка диалога
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Build,
+                                contentDescription = null,
+                                tint = Color(0xFFD97706)
+                            )
+                            Column {
+                                Text(
+                                    text = "Зафиксировать дефект и ЗИП",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                                Text(
+                                    text = "Фотофиксация и отправка на Доску заданий участка",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                        },
-                        enabled = defectTitle.isNotBlank() && equipmentNode.isNotBlank(),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .testTag("save_defect_to_journal_button")
-                    ) {
-                        Icon(imageVector = Icons.Default.Add, contentDescription = null)
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Записать в Журнал дефектов и ЗИП")
+                        }
+                        IconButton(onClick = onDismiss) {
+                            Icon(imageVector = Icons.Default.Close, contentDescription = "Закрыть")
+                        }
                     }
 
-                    OutlinedButton(
-                        onClick = {
-                            if (defectTitle.isNotBlank() && equipmentNode.isNotBlank()) {
-                                onSaveDefect(
-                                    equipmentNode.trim(),
-                                    selectedService,
-                                    defectTitle.trim(),
-                                    defectDescription.trim(),
-                                    requiredZip.trim(),
-                                    selectedPriority,
-                                    true
-                                )
-                            }
-                        },
-                        enabled = defectTitle.isNotBlank() && equipmentNode.isNotBlank(),
-                        border = BorderStroke(1.5.dp, Color(0xFF0284C7)),
+                    // Прокручиваемая область с полями ввода и блоком фотофиксации
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .testTag("save_defect_and_plan_tomorrow_button")
+                            .weight(1f, fill = false)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Event,
-                            contentDescription = null,
-                            tint = Color(0xFF0284C7)
+                        OutlinedTextField(
+                            value = equipmentNode,
+                            onValueChange = { equipmentNode = it },
+                            label = { Text("Узел / агрегат / шкаф / датчик") },
+                            placeholder = { Text("Введите наименование узла или агрегата") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("defect_node_input")
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
+
                         Text(
-                            text = "Записать и сразу «В план на завтра»",
-                            color = Color(0xFF0284C7),
-                            fontWeight = FontWeight.Bold
+                            text = "Участок / служба эксплуатации:",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold
                         )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            serviceOptions.forEach { srv ->
+                                FilterChip(
+                                    selected = selectedService == srv,
+                                    onClick = { selectedService = srv },
+                                    label = { Text(srv) }
+                                )
+                            }
+                        }
+
+                        OutlinedTextField(
+                            value = defectTitle,
+                            onValueChange = { defectTitle = it },
+                            label = { Text("Суть дефекта / неисправности") },
+                            placeholder = { Text("Краткое описание выявленной неисправности") },
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("defect_title_input")
+                        )
+
+                        // Блок фотофиксации дефекта (Камера + Галерея + Просмотр фото)
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "Фотофиксация дефекта:",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Button(
+                                        onClick = {
+                                            focusManager.clearFocus()
+                                            val hasCamPerm = ContextCompat.checkSelfPermission(
+                                                context,
+                                                Manifest.permission.CAMERA
+                                            ) == PackageManager.PERMISSION_GRANTED
+                                            if (hasCamPerm) {
+                                                openNativeCamera()
+                                            } else {
+                                                cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                                            }
+                                        },
+                                        enabled = !isProcessingPhoto,
+                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0284C7)),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 42.dp)
+                                            .testTag("defect_capture_camera_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.CameraAlt,
+                                            contentDescription = "Сделать фото дефекта",
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = if (isProcessingPhoto) "Обработка..." else "Сделать фото",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+
+                                    OutlinedButton(
+                                        onClick = {
+                                            focusManager.clearFocus()
+                                            photoPickerLauncher.launch(
+                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                            )
+                                        },
+                                        enabled = !isProcessingPhoto,
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 42.dp)
+                                            .testTag("defect_pick_gallery_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.PhotoLibrary,
+                                            contentDescription = "Выбрать фото из галереи",
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = "Из галереи",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+
+                                photoStatusMessage?.let { msg ->
+                                    Text(
+                                        text = msg,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                }
+
+                                if (capturedPhotos.isNotEmpty()) {
+                                    DefectPhotoThumbnailsRow(
+                                        photos = capturedPhotos,
+                                        titleForViewer = defectTitle.ifBlank { equipmentNode.ifBlank { "Фото дефекта" } },
+                                        authorForViewer = currentUser.fullName,
+                                        onOpenPhotoPreview = { photo -> selectedPhotoForPreview = photo },
+                                        onRemovePhoto = { removeId ->
+                                            capturedPhotos = capturedPhotos.filterNot { it.id == removeId }
+                                        }
+                                    )
+                                }
+                            }
+                        }
+
+                        OutlinedTextField(
+                            value = requiredZip,
+                            onValueChange = { requiredZip = it },
+                            label = { Text("Требуемый ЗИП и расходные материалы") },
+                            placeholder = { Text("Перечень деталей и материалов для устранения") },
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("defect_zip_input")
+                        )
+
+                        OutlinedTextField(
+                            value = defectDescription,
+                            onValueChange = { defectDescription = it },
+                            label = { Text("Подробности осмотра и рекомендации") },
+                            minLines = 2,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("defect_description_input")
+                        )
+
+                        Text(
+                            text = "Приоритет устранения:",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            TaskPriority.entries.forEach { prio ->
+                                FilterChip(
+                                    selected = selectedPriority == prio,
+                                    onClick = { selectedPriority = prio },
+                                    label = { Text(prio.titleRu, style = MaterialTheme.typography.labelSmall) }
+                                )
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+                    // Закреплённая панель кнопок (всегда видна над экранной клавиатурой)
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Button(
+                            onClick = {
+                                focusManager.clearFocus()
+                                if (defectTitle.isNotBlank() && equipmentNode.isNotBlank()) {
+                                    onSaveDefect(
+                                        equipmentNode.trim(),
+                                        selectedService,
+                                        defectTitle.trim(),
+                                        defectDescription.trim(),
+                                        requiredZip.trim(),
+                                        selectedPriority,
+                                        true,
+                                        capturedPhotos.map { it.encode() }
+                                    )
+                                }
+                            },
+                            enabled = defectTitle.isNotBlank() && equipmentNode.isNotBlank() && !isProcessingPhoto,
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0284C7)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 46.dp)
+                                .testTag("save_defect_and_plan_tomorrow_button")
+                        ) {
+                            Icon(imageVector = Icons.Default.Assignment, contentDescription = null)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Отправить на Доску заданий ($selectedService)",
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+
+                        OutlinedButton(
+                            onClick = {
+                                focusManager.clearFocus()
+                                if (defectTitle.isNotBlank() && equipmentNode.isNotBlank()) {
+                                    onSaveDefect(
+                                        equipmentNode.trim(),
+                                        selectedService,
+                                        defectTitle.trim(),
+                                        defectDescription.trim(),
+                                        requiredZip.trim(),
+                                        selectedPriority,
+                                        false,
+                                        capturedPhotos.map { it.encode() }
+                                    )
+                                }
+                            },
+                            enabled = defectTitle.isNotBlank() && equipmentNode.isNotBlank() && !isProcessingPhoto,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 42.dp)
+                                .testTag("save_defect_to_journal_button")
+                        ) {
+                            Icon(imageVector = Icons.Default.Add, contentDescription = null)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Только записать в Журнал дефектов")
+                        }
                     }
                 }
             }
         }
     }
+
+    selectedPhotoForPreview?.let { previewItem ->
+        FullScreenPhotoDialog(
+            photo = previewItem,
+            allPhotos = capturedPhotos,
+            task = null,
+            taskTitle = defectTitle.ifBlank { "Дефект: $equipmentNode" },
+            preparedByName = currentUser.fullName,
+            canDelete = true,
+            onDismiss = { selectedPhotoForPreview = null },
+            onDelete = { deleteId ->
+                val remaining = capturedPhotos.filterNot { it.id == deleteId }
+                capturedPhotos = remaining
+                selectedPhotoForPreview = remaining.firstOrNull()
+            }
+        )
+    }
 }
 
 /**
- * Полный диалог «Журнал дефектов и ЗИП по оборудованию» с фильтрами по службам и статусам
- * и кнопкой 1-клик «В план на завтра (Создать задачу)».
+ * Полный диалог «Журнал дефектов и ЗИП по оборудованию» с просмотром прикреплённых фотографий,
+ * отправкой дефекта на «Доску заданий участка» и функцией Администратора для назначения в план работ.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun EquipmentDefectJournalDialog(
     defects: List<EquipmentDefectEntry>,
     currentUser: CorporateEmployee,
     employees: List<CorporateEmployee>,
     onCreateDefectClick: () -> Unit,
+    onSendDefectToTaskBoard: (defect: EquipmentDefectEntry) -> Unit = {},
     onConvertDefectToTomorrowTask: (defect: EquipmentDefectEntry, assignee: CorporateEmployee) -> Unit,
     onMarkDefectResolved: (defectId: String) -> Unit,
     onDeleteDefect: (defectId: String) -> Unit,
@@ -936,6 +1363,10 @@ fun EquipmentDefectJournalDialog(
         val defaultIdx = employees.indexOfFirst { it.id == currentUser.id }.coerceAtLeast(0)
         mutableIntStateOf(defaultIdx)
     }
+    var previewPhotoState by remember {
+        mutableStateOf<Pair<PhotoReportItem, List<PhotoReportItem>>?>(null)
+    }
+    var previewDefectTitle by remember { mutableStateOf("") }
 
     val targetAssignee = employees.getOrElse(selectedAssigneeIndex) { currentUser }
 
@@ -948,6 +1379,7 @@ fun EquipmentDefectJournalDialog(
     }
 
     val openCount = remember(defects) { defects.count { it.status == EquipmentDefectStatus.OPEN } }
+    val onBoardCount = remember(defects) { defects.count { it.status == EquipmentDefectStatus.ON_BOARD } }
     val inPlanCount = remember(defects) { defects.count { it.status == EquipmentDefectStatus.IN_PLAN } }
     val resolvedCount = remember(defects) { defects.count { it.status == EquipmentDefectStatus.RESOLVED } }
 
@@ -999,7 +1431,7 @@ fun EquipmentDefectJournalDialog(
                                 fontWeight = FontWeight.ExtraBold
                             )
                             Text(
-                                text = "Открыто: $openCount • В плане: $inPlanCount • Устранено: $resolvedCount",
+                                text = "Открыто: $openCount • На доске: $onBoardCount • В плане: $inPlanCount • Устранено: $resolvedCount",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -1025,13 +1457,13 @@ fun EquipmentDefectJournalDialog(
                     Icon(imageVector = Icons.Default.Add, contentDescription = null)
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "Зафиксировать новый дефект / потребность в ЗИП",
+                        text = "Зафиксировать новый дефект (с фотофиксацией)",
                         fontWeight = FontWeight.Bold
                     )
                 }
 
-                // Target assignee selector for 1-click "В план на завтра"
-                if (employees.isNotEmpty()) {
+                // Target assignee selector for Admin/Head direct scheduling into work plan
+                if (currentUser.role.isAdminOrHead && employees.isNotEmpty()) {
                     Surface(
                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
                         shape = RoundedCornerShape(12.dp),
@@ -1042,7 +1474,7 @@ fun EquipmentDefectJournalDialog(
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Text(
-                                text = "Исполнитель при переводе дефекта «В план на завтра»:",
+                                text = "Исполнитель при прямом назначении Администратором в план работ:",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -1097,206 +1529,295 @@ fun EquipmentDefectJournalDialog(
                     }
                 }
 
-                // Defect cards list
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    items(filteredDefects, key = { it.id }) { defect ->
-                        val statusColor = when (defect.status) {
-                            EquipmentDefectStatus.OPEN -> Color(0xFFDC2626)
-                            EquipmentDefectStatus.IN_PLAN -> Color(0xFF0284C7)
-                            EquipmentDefectStatus.RESOLVED -> Color(0xFF16A34A)
-                        }
-                        Card(
-                            shape = RoundedCornerShape(16.dp),
-                            colors = CardDefaults.cardColors(
-                                containerColor = MaterialTheme.colorScheme.surface
-                            ),
-                            border = BorderStroke(1.dp, statusColor.copy(alpha = 0.35f)),
-                            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("defect_card_${defect.id}")
+                if (filteredDefects.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(24.dp)
                         ) {
-                            Column(
-                                modifier = Modifier.padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            Icon(
+                                imageVector = Icons.Default.Build,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                                modifier = Modifier.size(44.dp)
+                            )
+                            Text(
+                                text = "В журнале нет зафиксированных дефектов",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Нажмите кнопку «Зафиксировать новый дефект (с фотофиксацией)» выше, чтобы добавить замечание по оборудованию и отправить его на Доску заданий участка.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                } else {
+                    // Defect cards list
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        items(filteredDefects, key = { it.id }) { defect ->
+                            val statusColor = when (defect.status) {
+                                EquipmentDefectStatus.OPEN -> Color(0xFFDC2626)
+                                EquipmentDefectStatus.ON_BOARD -> Color(0xFFD97706)
+                                EquipmentDefectStatus.IN_PLAN -> Color(0xFF0284C7)
+                                EquipmentDefectStatus.RESOLVED -> Color(0xFF16A34A)
+                            }
+                            val defectPhotos = remember(defect.photoItems, defect.photoUri) {
+                                defect.decodedPhotos()
+                            }
+                            Card(
+                                shape = RoundedCornerShape(16.dp),
+                                colors = CardDefaults.cardColors(
+                                    containerColor = MaterialTheme.colorScheme.surface
+                                ),
+                                border = BorderStroke(1.dp, statusColor.copy(alpha = 0.35f)),
+                                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("defect_card_${defect.id}")
                             ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Row(
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier.weight(1f)
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.Top
                                     ) {
-                                        Surface(
-                                            color = statusColor.copy(alpha = 0.14f),
-                                            shape = RoundedCornerShape(8.dp)
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                                            modifier = Modifier.weight(1f)
                                         ) {
-                                            Text(
-                                                text = defect.status.titleRu,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontWeight = FontWeight.ExtraBold,
-                                                color = statusColor,
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                            )
+                                            Surface(
+                                                color = statusColor.copy(alpha = 0.14f),
+                                                shape = RoundedCornerShape(8.dp)
+                                            ) {
+                                                Text(
+                                                    text = defect.status.titleRu,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    color = statusColor,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                                )
+                                            }
+                                            Surface(
+                                                color = Color(0xFF1E293B),
+                                                shape = RoundedCornerShape(8.dp)
+                                            ) {
+                                                Text(
+                                                    text = defect.serviceTag,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Color.White,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                                )
+                                            }
+                                            Surface(
+                                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                                shape = RoundedCornerShape(8.dp)
+                                            ) {
+                                                Text(
+                                                    text = "Приоритет: ${defect.priorityEnum.titleRu}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                                )
+                                            }
                                         }
-                                        Surface(
-                                            color = Color(0xFF1E293B),
-                                            shape = RoundedCornerShape(8.dp)
-                                        ) {
-                                            Text(
-                                                text = defect.serviceTag,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontWeight = FontWeight.Bold,
-                                                color = Color.White,
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                            )
+
+                                        if (currentUser.role.isAdminOrHead) {
+                                            IconButton(
+                                                onClick = { onDeleteDefect(defect.id) },
+                                                modifier = Modifier.size(32.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.DeleteOutline,
+                                                    contentDescription = "Удалить запись дефекта",
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
                                         }
+                                    }
+
+                                    // Equipment node badge
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Warning,
+                                            contentDescription = null,
+                                            tint = Color(0xFFD97706),
+                                            modifier = Modifier.size(16.dp)
+                                        )
                                         Text(
-                                            text = "Приоритет: ${defect.priorityEnum.titleRu}",
-                                            style = MaterialTheme.typography.labelSmall,
+                                            text = defect.equipmentNode,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = Color(0xFFB45309)
+                                        )
+                                    }
+
+                                    Text(
+                                        text = defect.title,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        fontWeight = FontWeight.Bold
+                                    )
+
+                                    if (defect.description.isNotBlank()) {
+                                        Text(
+                                            text = defect.description,
+                                            style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
 
-                                    if (currentUser.role.isAdminOrHead) {
-                                        IconButton(
-                                            onClick = { onDeleteDefect(defect.id) },
-                                            modifier = Modifier.size(32.dp)
+                                    if (defectPhotos.isNotEmpty()) {
+                                        DefectPhotoThumbnailsRow(
+                                            photos = defectPhotos,
+                                            titleForViewer = "Дефект [${defect.equipmentNode}]: ${defect.title}",
+                                            authorForViewer = defect.reportedByName.ifBlank { currentUser.fullName },
+                                            onOpenPhotoPreview = { item ->
+                                                previewDefectTitle = "Дефект [${defect.equipmentNode}]: ${defect.title}"
+                                                previewPhotoState = item to defectPhotos
+                                            }
+                                        )
+                                    }
+
+                                    if (defect.requiredZip.isNotBlank()) {
+                                        Surface(
+                                            color = Color(0xFFF0F9FF),
+                                            shape = RoundedCornerShape(10.dp),
+                                            border = BorderStroke(1.dp, Color(0xFFBAE6FD)),
+                                            modifier = Modifier.fillMaxWidth()
                                         ) {
-                                            Icon(
-                                                imageVector = Icons.Default.DeleteOutline,
-                                                contentDescription = "Удалить запись дефекта",
-                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.size(18.dp)
-                                            )
+                                            Column(modifier = Modifier.padding(10.dp)) {
+                                                Text(
+                                                    text = "🧰 Требуемый ЗИП и материалы:",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    color = Color(0xFF0369A1)
+                                                )
+                                                Text(
+                                                    text = defect.requiredZip,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = Color(0xFF0C4A6E),
+                                                    fontWeight = FontWeight.Medium
+                                                )
+                                            }
                                         }
                                     }
-                                }
 
-                                // Equipment node badge
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Warning,
-                                        contentDescription = null,
-                                        tint = Color(0xFFD97706),
-                                        modifier = Modifier.size(16.dp)
-                                    )
                                     Text(
-                                        text = defect.equipmentNode,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = Color(0xFFB45309)
-                                    )
-                                }
-
-                                Text(
-                                    text = defect.title,
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    fontWeight = FontWeight.Bold
-                                )
-
-                                if (defect.description.isNotBlank()) {
-                                    Text(
-                                        text = defect.description,
-                                        style = MaterialTheme.typography.bodySmall,
+                                        text = "Зафиксировал: ${defect.reportedByName.ifBlank { "Сотрудник участка" }}" +
+                                            if (defect.sourceTaskTitle.isNotBlank()) " • при выполнении «${defect.sourceTaskTitle}»" else "",
+                                        style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
-                                }
 
-                                if (defect.requiredZip.isNotBlank()) {
-                                    Surface(
-                                        color = Color(0xFFF0F9FF),
-                                        shape = RoundedCornerShape(10.dp),
-                                        border = BorderStroke(1.dp, Color(0xFFBAE6FD)),
-                                        modifier = Modifier.fillMaxWidth()
+                                    // Action buttons: Send to Task Board (default), Admin direct to Plan, and Mark Resolved
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
-                                        Column(modifier = Modifier.padding(10.dp)) {
-                                            Text(
-                                                text = "🧰 Требуемый ЗИП и материалы:",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontWeight = FontWeight.ExtraBold,
-                                                color = Color(0xFF0369A1)
-                                            )
-                                            Text(
-                                                text = defect.requiredZip,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = Color(0xFF0C4A6E),
-                                                fontWeight = FontWeight.Medium
-                                            )
-                                        }
-                                    }
-                                }
-
-                                Text(
-                                    text = "Зафиксировал: ${defect.reportedByName.ifBlank { "Сотрудник участка" }}" +
-                                        if (defect.sourceTaskTitle.isNotBlank()) " • при выполнении «${defect.sourceTaskTitle}»" else "",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-
-                                // Action buttons: 1-tap "В план на завтра (Создать задачу)" and "Отметить устранённым"
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    if (defect.status == EquipmentDefectStatus.OPEN) {
-                                        Button(
-                                            onClick = { onConvertDefectToTomorrowTask(defect, targetAssignee) },
-                                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0284C7)),
-                                            modifier = Modifier
-                                                .weight(1.3f)
-                                                .heightIn(min = 44.dp)
-                                                .testTag("convert_defect_to_tomorrow_task_${defect.id}")
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
-                                            Icon(
-                                                imageVector = Icons.Default.Event,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text(
-                                                text = "В план на завтра (${targetAssignee.shortName})",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                fontWeight = FontWeight.Bold,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                    }
+                                            if (defect.status == EquipmentDefectStatus.OPEN) {
+                                                Button(
+                                                    onClick = { onSendDefectToTaskBoard(defect) },
+                                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0284C7)),
+                                                    modifier = Modifier
+                                                        .weight(1.3f)
+                                                        .heightIn(min = 44.dp)
+                                                        .testTag("send_defect_to_board_${defect.id}")
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.Assignment,
+                                                        contentDescription = null,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                    Spacer(modifier = Modifier.width(6.dp))
+                                                    Text(
+                                                        text = "На Доску заданий (${defect.serviceTag})",
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        fontWeight = FontWeight.Bold,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
 
-                                    if (defect.status != EquipmentDefectStatus.RESOLVED) {
-                                        OutlinedButton(
-                                            onClick = { onMarkDefectResolved(defect.id) },
-                                            border = BorderStroke(1.dp, Color(0xFF16A34A)),
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .heightIn(min = 44.dp)
-                                                .testTag("resolve_defect_button_${defect.id}")
+                                            if (defect.status != EquipmentDefectStatus.RESOLVED) {
+                                                OutlinedButton(
+                                                    onClick = { onMarkDefectResolved(defect.id) },
+                                                    border = BorderStroke(1.dp, Color(0xFF16A34A)),
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .heightIn(min = 44.dp)
+                                                        .testTag("resolve_defect_button_${defect.id}")
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.CheckCircle,
+                                                        contentDescription = null,
+                                                        tint = Color(0xFF16A34A),
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                    Spacer(modifier = Modifier.width(4.dp))
+                                                    Text(
+                                                        text = "Устранено",
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        color = Color(0xFF15803D),
+                                                        fontWeight = FontWeight.Bold
+                                                    )
+                                                }
+                                            }
+                                        }
+
+                                        if (currentUser.role.isAdminOrHead &&
+                                            (defect.status == EquipmentDefectStatus.OPEN || defect.status == EquipmentDefectStatus.ON_BOARD)
                                         ) {
-                                            Icon(
-                                                imageVector = Icons.Default.CheckCircle,
-                                                contentDescription = null,
-                                                tint = Color(0xFF16A34A),
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                            Spacer(modifier = Modifier.width(4.dp))
-                                            Text(
-                                                text = "Устранено",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = Color(0xFF15803D),
-                                                fontWeight = FontWeight.Bold
-                                            )
+                                            OutlinedButton(
+                                                onClick = { onConvertDefectToTomorrowTask(defect, targetAssignee) },
+                                                border = BorderStroke(1.dp, Color(0xFF0284C7)),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .heightIn(min = 42.dp)
+                                                    .testTag("convert_defect_to_tomorrow_task_${defect.id}")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Event,
+                                                    contentDescription = null,
+                                                    tint = Color(0xFF0284C7),
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text(
+                                                    text = "Определить в план работ (${targetAssignee.shortName})",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Color(0xFF0284C7),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -1306,5 +1827,18 @@ fun EquipmentDefectJournalDialog(
                 }
             }
         }
+    }
+
+    previewPhotoState?.let { (activeItem, allItems) ->
+        FullScreenPhotoDialog(
+            photo = activeItem,
+            allPhotos = allItems,
+            task = null,
+            taskTitle = previewDefectTitle,
+            preparedByName = currentUser.fullName,
+            canDelete = false,
+            onDismiss = { previewPhotoState = null },
+            onDelete = {}
+        )
     }
 }

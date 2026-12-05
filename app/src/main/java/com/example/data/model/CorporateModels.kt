@@ -897,13 +897,42 @@ data class TaskDocument(
         }
 
     @get:com.google.firebase.firestore.Exclude
+    val isTaskBoardItem: Boolean
+        get() = assigneeId.equals(UNASSIGNED_BOARD_ASSIGNEE_ID, ignoreCase = true) ||
+            tags.any { it.equals(TAG_TASK_BOARD, ignoreCase = true) || it.startsWith("__board__|") }
+
+    @get:com.google.firebase.firestore.Exclude
+    val boardTargetSiteLabel: String
+        get() {
+            val fromBoardTag = tags.firstOrNull { it.startsWith("__board__|") }
+                ?.split("|")
+                ?.getOrNull(2)
+                ?.trim()
+                .orEmpty()
+            if (fromBoardTag.isNotBlank()) return fromBoardTag
+            val loc = geoLocation.orEmpty().trim()
+            val grp = groupName.trim()
+            return when {
+                loc.isNotBlank() && grp.isNotBlank() && !loc.equals(grp, ignoreCase = true) -> "$loc • $grp"
+                loc.isNotBlank() -> loc
+                grp.isNotBlank() -> grp
+                else -> "УЭСАиТМ"
+            }
+        }
+
+    fun withoutTaskBoardTag(): TaskDocument = copy(
+        tags = tags.filterNot { it.equals(TAG_TASK_BOARD, ignoreCase = true) || it.startsWith("__board__|") }
+    )
+
+    @get:com.google.firebase.firestore.Exclude
     val visibleTags: List<String>
         get() = tags.filterNot {
             it.startsWith("__vol__|") ||
                 it.startsWith("__asgn__|") ||
                 it.startsWith("__rev__|") ||
                 it.startsWith("__rec__|") ||
-                it.startsWith("__xplock__|")
+                it.startsWith("__xplock__|") ||
+                it.startsWith("__board__|")
         }
 
     @get:com.google.firebase.firestore.Exclude
@@ -1192,8 +1221,36 @@ data class TaskDocument(
     fun decodedComments(): List<TaskCommentItem> = commentItems.map { TaskCommentItem.decode(it) }
     fun decodedHistory(): List<StatusHistoryEntry> = historyItems.map { StatusHistoryEntry.decode(it) }
 
-    fun hasEnoughPhotos(): Boolean =
-        !requiresPhotoReport || photoItems.size >= minPhotoCount.toInt()
+    val isDefectEliminationTask: Boolean
+        get() = visibleTags.any { it.equals("Дефект", ignoreCase = true) } ||
+            title.startsWith("Устранение дефекта", ignoreCase = true)
+
+    fun beforePhotos(): List<PhotoReportItem> =
+        decodedPhotos().filter { it.detectedStage == PhotoReportStage.BEFORE }
+
+    fun afterPhotos(): List<PhotoReportItem> =
+        decodedPhotos().filter { it.detectedStage == PhotoReportStage.AFTER }
+
+    val hasBeforePhoto: Boolean
+        get() = beforePhotos().isNotEmpty()
+
+    val hasAfterPhoto: Boolean
+        get() = afterPhotos().isNotEmpty()
+
+    /**
+     * Если по задаче устранения дефекта уже зафиксирован снимок [ДО] (при фиксации дефекта или перед началом работ),
+     * то для формирования отчёта о выполнении обязательно требуется повторное фотографирование [ПОСЛЕ] устранения.
+     */
+    val needsAfterPhotoForDefectReport: Boolean
+        get() = requiresPhotoReport && hasBeforePhoto && !hasAfterPhoto &&
+            (isDefectEliminationTask || minPhotoCount >= 2L)
+
+    fun hasEnoughPhotos(): Boolean {
+        if (!requiresPhotoReport) return true
+        if (photoItems.size < minPhotoCount.toInt()) return false
+        if (needsAfterPhotoForDefectReport) return false
+        return true
+    }
 
     fun hasVolumeTracking(): Boolean =
         effectiveTargetVolume > 0.0 || subtaskItems.isNotEmpty()
@@ -1517,11 +1574,80 @@ data class TaskDocument(
     }
 
     /**
+     * Проверяет, доступно ли задание на «Доске заданий» для просмотра и взятия в работу сотрудником [employee].
+     * Любой пользователь из участка/подразделения, к которому относится задание, может взять его себе.
+     * Администратор и Руководитель видят задания всех участков.
+     */
+    fun isAvailableOnBoardForEmployee(
+        employee: CorporateEmployee,
+        allEmployees: List<CorporateEmployee> = emptyList()
+    ): Boolean {
+        if (employee.role.isAdminOrHead) return true
+        if (isCreatedBy(employee)) return true
+
+        val empSite = employee.siteName.trim()
+        val empGroup = employee.groupName.trim()
+        val taskLoc = geoLocation.orEmpty().trim()
+        val taskGrp = groupName.trim()
+        val explicitBoardSite = tags.firstOrNull { it.startsWith("__board__|") }
+            ?.split("|")
+            ?.getOrNull(2)
+            ?.trim()
+            .orEmpty()
+
+        fun matchesToken(a: String, b: String): Boolean {
+            if (a.isBlank() || b.isBlank()) return false
+            return a.equals(b, ignoreCase = true) ||
+                a.contains(b, ignoreCase = true) ||
+                b.contains(a, ignoreCase = true)
+        }
+
+        if (explicitBoardSite.isNotBlank()) {
+            if (matchesToken(explicitBoardSite, empSite) || matchesToken(explicitBoardSite, empGroup)) {
+                return true
+            }
+            if (empSite.isNotBlank() || empGroup.isNotBlank()) {
+                return false
+            }
+        }
+
+        // Если в задаче указано конкретное подразделение/служба (например, УЭСАиТМ, ОГЭ, ОГМ, ОЭН),
+        // проверяем совпадение с подразделением или участком сотрудника.
+        if (taskGrp.isNotBlank() && (empGroup.isNotBlank() || empSite.isNotBlank())) {
+            val groupMatch = matchesToken(taskGrp, empGroup) || matchesToken(taskGrp, empSite)
+            if (groupMatch) {
+                if (taskLoc.isBlank() || empSite.isBlank() || matchesToken(taskLoc, empSite) || matchesToken(taskLoc, empGroup)) {
+                    return true
+                }
+            }
+        }
+
+        if (taskLoc.isNotBlank() && (empSite.isNotBlank() || empGroup.isNotBlank())) {
+            val locMatch = matchesToken(taskLoc, empSite) || matchesToken(taskLoc, empGroup)
+            if (locMatch) {
+                if (taskGrp.isBlank() || empGroup.isBlank() || matchesToken(taskGrp, empGroup) || matchesToken(taskGrp, empSite) || matchesToken(taskGrp, taskLoc)) {
+                    return true
+                }
+            }
+            return false
+        }
+
+        if (visibleTags.any { tag -> matchesToken(tag, empSite) || matchesToken(tag, empGroup) }) {
+            return true
+        }
+
+        return belongsToSite(empSite, employee.siteId, allEmployees) ||
+            belongsToSubdivision(empGroup, employee.groupId, allEmployees)
+    }
+
+    /**
      * Проверяет, подлежит ли назначенная задача автоматическому переносу на следующий день после 23:59:
      * все работы, по которым не отчитались до 23:59 назначенного дня (срок < todayEpochDay и статус
      * NEW, IN_PROGRESS, REJECTED или OVERDUE), переносятся на текущий день.
+     * Свободные задания на Доске заданий не штрафуются автопереносом до назначения исполнителя.
      */
     fun shouldAutoCarryOverToToday(todayEpochDay: Long): Boolean {
+        if (isTaskBoardItem) return false
         return dueDateEpochDay < todayEpochDay && taskStatus.isEligibleForCarryover
     }
 
@@ -1585,6 +1711,14 @@ data class TaskDocument(
     }
 
     companion object {
+        const val TAG_TASK_BOARD = "__board__|OPEN"
+        const val UNASSIGNED_BOARD_ASSIGNEE_ID = "board_unassigned"
+
+        fun buildBoardTag(targetSiteOrGroup: String = ""): String {
+            val clean = targetSiteOrGroup.trim().replace("|", "/").take(48)
+            return if (clean.isNotBlank()) "__board__|OPEN|$clean" else TAG_TASK_BOARD
+        }
+
         fun formatTimeRangeValue(startTime: String, endTime: String): String {
             val cleanStart = startTime.trim().take(5)
             val cleanEnd = endTime.trim().ifBlank { "18:00" }.take(5)
@@ -1670,7 +1804,10 @@ data class TaskDraft(
     val tags: List<String>,
     val subtasks: List<String>,
     val geoLocation: String,
-    val applyToFutureSeries: Boolean = false
+    val applyToFutureSeries: Boolean = false,
+    val placeOnTaskBoard: Boolean = false,
+    val targetBoardSubdivision: String = "",
+    val photoItems: List<String> = emptyList()
 )
 
 data class EmployeeDisciplineStat(
@@ -1908,6 +2045,7 @@ data class SiteMemberDocument(
 
 enum class EquipmentDefectStatus(val code: String, val titleRu: String, val shortRu: String) {
     OPEN("OPEN", "Открыт (требует ЗИП / устранения)", "Открыт"),
+    ON_BOARD("ON_BOARD", "Отправлен на Доску заданий участка", "На доске"),
     IN_PLAN("IN_PLAN", "Включён в план работ", "В плане"),
     RESOLVED("RESOLVED", "Устранён и закрыт", "Устранён");
 
@@ -1929,6 +2067,7 @@ data class EquipmentDefectEntry(
     val priority: String = TaskPriority.HIGH.code,
     val status: EquipmentDefectStatus = EquipmentDefectStatus.OPEN,
     val photoUri: String = "",
+    val photoItems: List<String> = emptyList(),
     val reportedById: String = "",
     val reportedByName: String = "",
     val reportedEpochDay: Long = 20768L,
@@ -1941,6 +2080,78 @@ data class EquipmentDefectEntry(
 ) {
     val priorityEnum: TaskPriority
         get() = TaskPriority.fromCode(priority)
+
+    fun decodedPhotos(): List<PhotoReportItem> {
+        if (photoItems.isNotEmpty()) {
+            return photoItems.map { raw ->
+                val item = PhotoReportItem.decode(raw)
+                if (item.detectedStage == PhotoReportStage.BEFORE) {
+                    item
+                } else {
+                    item.withStageTag(PhotoReportStage.BEFORE)
+                }
+            }
+        }
+        if (photoUri.isNotBlank()) {
+            return listOf(
+                PhotoReportItem(
+                    id = "def_ph_${id.takeLast(8)}",
+                    uriString = photoUri,
+                    authorId = reportedById.ifBlank { "emp_worker_1" },
+                    authorName = reportedByName.ifBlank { "Сотрудник" },
+                    capturedAtText = createdAtText.ifBlank { "Фотофиксация дефекта" },
+                    gpsCoords = siteName.ifBlank { serviceTag },
+                    comment = "[ДО] Фотофиксация дефекта: $equipmentNode"
+                )
+            )
+        }
+        return emptyList()
+    }
+
+    fun toTaskBoardDraft(
+        targetEpochDay: Long,
+        overrideSiteName: String = siteName
+    ): TaskDraft {
+        val cleanNode = equipmentNode.trim().ifBlank { "Узел оборудования" }
+        val cleanService = serviceTag.ifBlank { serviceSubdivision.ifBlank { "УЭСАиТМ" } }
+        val cleanZip = requiredZip.trim().ifBlank { "Без спец. ЗИП (штатный инструмент)" }
+        val fullDescription = buildString {
+            if (description.isNotBlank()) {
+                append(description.trim())
+                append("\n")
+            }
+            append("Узел оборудования: $cleanNode ($cleanService)\n")
+            append("Необходимый ЗИП и материалы: $cleanZip")
+        }
+        val checklist = listOf(
+            "Подготовить ЗИП ($cleanZip)|1.0|компл.",
+            "Устранить дефект на узле $cleanNode|1.0|шт",
+            "Контрольная проверка и фотофиксация [ДО] / [ПОСЛЕ]|2.0|шт"
+        )
+        val encodedPhotos = decodedPhotos().map { it.encode() }
+        return TaskDraft(
+            title = "Устранение дефекта [$cleanNode]: ${title.trim()}",
+            description = fullDescription,
+            assigneeId = TaskDocument.UNASSIGNED_BOARD_ASSIGNEE_ID,
+            assigneeIds = emptyList(),
+            customAssigneeName = "",
+            priority = priorityEnum,
+            dueDateEpochDay = targetEpochDay,
+            deadlineTime = "08:00–17:00",
+            requiresPhotoReport = true,
+            minPhotoCount = maxOf(2, encodedPhotos.size + 1),
+            requiresApproval = true,
+            recurrenceRule = RecurrenceRule.NONE,
+            targetVolume = 1.0,
+            volumeUnit = "компл.",
+            tags = listOf("Дефект", cleanNode, cleanService).distinct(),
+            subtasks = checklist,
+            geoLocation = overrideSiteName.ifBlank { cleanService },
+            placeOnTaskBoard = true,
+            targetBoardSubdivision = cleanService,
+            photoItems = encodedPhotos
+        )
+    }
 
     fun toScheduledTaskDraft(
         targetEpochDay: Long,
@@ -1977,6 +2188,7 @@ data class EquipmentDefectEntry(
             "Устранить дефект на узле $cleanNode|1.0|шт",
             "Контрольная проверка и фотофиксация [ДО] / [ПОСЛЕ]|2.0|шт"
         )
+        val encodedPhotos = decodedPhotos().map { it.encode() }
         return TaskDraft(
             title = "Устранение дефекта [$cleanNode]: ${title.trim()}",
             description = fullDescription,
@@ -1987,14 +2199,17 @@ data class EquipmentDefectEntry(
             dueDateEpochDay = targetEpochDay,
             deadlineTime = "08:00–17:00",
             requiresPhotoReport = true,
-            minPhotoCount = 2,
+            minPhotoCount = maxOf(2, encodedPhotos.size + 1),
             requiresApproval = true,
             recurrenceRule = RecurrenceRule.NONE,
             targetVolume = 1.0,
             volumeUnit = "компл.",
             tags = listOf("Дефект", cleanNode, cleanService).distinct(),
             subtasks = checklist,
-            geoLocation = overrideSiteName.ifBlank { "ЛПДС \"Быково\"" }
+            geoLocation = overrideSiteName.ifBlank { "ЛПДС \"Быково\"" },
+            placeOnTaskBoard = false,
+            targetBoardSubdivision = cleanService,
+            photoItems = encodedPhotos
         )
     }
 }

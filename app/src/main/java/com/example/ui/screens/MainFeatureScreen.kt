@@ -970,6 +970,7 @@ fun MainFeatureScreen(
                                 openDefectsCount = openDefectsCount,
                                 onClaimTaskFromBoard = viewModel::claimTaskFromBoard,
                                 onAdminAssignTaskToPlan = viewModel::adminAssignBoardTaskToPlan,
+                                onAdminDeleteBoardTask = viewModel::deleteTask,
                                 onOpenTaskDetail = { selectedTaskId = it.id },
                                 onCreateBoardTaskClick = {
                                     createDialogTargetEpochDay = currentEpochDay

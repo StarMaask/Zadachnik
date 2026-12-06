@@ -522,8 +522,12 @@ fun TaskDetailDialog(
     val canEditThisTask = remember(task, activeEmployee) {
         task.canBeEditedBy(activeEmployee)
     }
-    val canDeleteThisTask = activeEmployee.role != com.example.data.model.CorporateRole.WORKER ||
-        task.canBeDeletedBy(activeEmployee)
+    val canDeleteThisTask = if (task.isTaskBoardItem) {
+        activeEmployee.role.isAdminOrHead
+    } else {
+        activeEmployee.role != com.example.data.model.CorporateRole.WORKER ||
+            task.canBeDeletedBy(activeEmployee)
+    }
     var detailItrAssigneeFilterBySubdivision by remember {
         mutableStateOf(activeEmployee.role == com.example.data.model.CorporateRole.ITR)
     }

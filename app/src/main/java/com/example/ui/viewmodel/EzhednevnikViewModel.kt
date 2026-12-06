@@ -3062,6 +3062,10 @@ class EzhednevnikViewModel(
         val taskId = currentTask.id
         if (taskId.isBlank()) return
         val actor = activeEmployee.value
+        if (currentTask.isTaskBoardItem && !actor.role.isAdminOrHead) {
+            _bannerMessage.value = "Удалять задания с Доски заданий может только Администратор"
+            return
+        }
         val rollbackRes = RpgProgressionEngine.rollbackTaskOnCancellationOrDelete(
             state = _rpgState.value,
             task = currentTask,
@@ -3074,6 +3078,18 @@ class EzhednevnikViewModel(
         appContext?.let { LocalWorkspaceStore.addDeletedTaskId(it, taskId) }
         val remaining = _localTasks.value.filterNot { it.id == taskId }
         persistTasksLocally(remaining)
+
+        if (_defectJournal.value.any { it.linkedPlanTaskId == taskId }) {
+            val updatedDefects = _defectJournal.value.map { entry ->
+                if (entry.linkedPlanTaskId == taskId && entry.status == EquipmentDefectStatus.ON_BOARD) {
+                    entry.copy(status = EquipmentDefectStatus.OPEN, linkedPlanTaskId = "")
+                } else {
+                    entry
+                }
+            }
+            persistDefectJournal(updatedDefects)
+        }
+
         appendLocalAudit(
             actor = actor,
             actionType = "DELETE_TASK",
@@ -3081,7 +3097,11 @@ class EzhednevnikViewModel(
             targetId = taskId,
             details = "Удалена задача «${currentTask.title}» (с откатом XP при наличии)"
         )
-        _bannerMessage.value = "Задача «${currentTask.title}» удалена"
+        _bannerMessage.value = if (currentTask.isTaskBoardItem) {
+            "Задание «${currentTask.title}» удалено с Доски заданий"
+        } else {
+            "Задача «${currentTask.title}» удалена"
+        }
 
         viewModelScope.launch {
             if (isCloudAuthenticated) {

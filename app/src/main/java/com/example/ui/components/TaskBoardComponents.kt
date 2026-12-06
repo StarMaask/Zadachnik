@@ -34,11 +34,13 @@ import androidx.compose.material.icons.filled.Assignment
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Event
 import androidx.compose.material.icons.filled.ManageAccounts
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Place
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -53,6 +55,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -100,6 +103,7 @@ fun TaskBoardContent(
         targetEpochDay: Long,
         deadlineTime: String
     ) -> Unit,
+    onAdminDeleteBoardTask: (TaskDocument) -> Unit = {},
     onOpenTaskDetail: (TaskDocument) -> Unit,
     onCreateBoardTaskClick: () -> Unit,
     onOpenDefectJournalClick: () -> Unit,
@@ -110,6 +114,7 @@ fun TaskBoardContent(
         mutableStateOf(if (isAdminOrHead) "ВСЕ_УЧАСТКИ" else "МОЙ_УЧАСТОК")
     }
     var taskForAdminPlanAssignment by remember { mutableStateOf<TaskDocument?>(null) }
+    var taskForAdminDeletion by remember { mutableStateOf<TaskDocument?>(null) }
     var previewPhotoState by remember {
         mutableStateOf<Pair<PhotoReportItem, List<PhotoReportItem>>?>(null)
     }
@@ -335,6 +340,7 @@ fun TaskBoardContent(
                         todayEpochDay = todayEpochDay,
                         onClaimTask = { onClaimTaskFromBoard(task) },
                         onAdminAssignToPlan = { taskForAdminPlanAssignment = task },
+                        onAdminDeleteTask = { taskForAdminDeletion = task },
                         onOpenDetail = { onOpenTaskDetail(task) },
                         onOpenPhotoPreview = { photoItem, allTaskPhotos ->
                             previewTaskTitle = task.title
@@ -355,6 +361,38 @@ fun TaskBoardContent(
             onConfirmAssign = { chosenAssigneeIds, chosenEpochDay, chosenDeadline ->
                 onAdminAssignTaskToPlan(targetTask, chosenAssigneeIds, chosenEpochDay, chosenDeadline)
                 taskForAdminPlanAssignment = null
+            }
+        )
+    }
+
+    taskForAdminDeletion?.let { targetTask ->
+        AlertDialog(
+            onDismissRequest = { taskForAdminDeletion = null },
+            title = {
+                Text(
+                    text = "Удалить задание с Доски?",
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text("Задание «${targetTask.title}» будет удалено с Доски заданий участка.")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onAdminDeleteBoardTask(targetTask)
+                        taskForAdminDeletion = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier.testTag("confirm_admin_delete_board_task_button")
+                ) {
+                    Text("Удалить", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { taskForAdminDeletion = null }) {
+                    Text("Отмена")
+                }
             }
         )
     }
@@ -382,6 +420,7 @@ private fun TaskBoardItemCard(
     todayEpochDay: Long,
     onClaimTask: () -> Unit,
     onAdminAssignToPlan: () -> Unit,
+    onAdminDeleteTask: () -> Unit,
     onOpenDetail: () -> Unit,
     onOpenPhotoPreview: (PhotoReportItem, List<PhotoReportItem>) -> Unit
 ) {
@@ -411,60 +450,82 @@ private fun TaskBoardItemCard(
             modifier = Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // Top badges: Site/Subdivision + Priority + Date
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.fillMaxWidth()
+            // Top badges: Site/Subdivision + Priority + Date + Admin delete icon
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top
             ) {
-                Surface(
-                    color = Color(0xFF0F172A),
-                    shape = RoundedCornerShape(8.dp)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    Surface(
+                        color = Color(0xFF0F172A),
+                        shape = RoundedCornerShape(8.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Place,
-                            contentDescription = null,
-                            tint = Color(0xFF38BDF8),
-                            modifier = Modifier.size(13.dp)
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Place,
+                                contentDescription = null,
+                                tint = Color(0xFF38BDF8),
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = "Участок: ${task.boardTargetSiteLabel}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                        }
+                    }
+
+                    Surface(
+                        color = prioColor.copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
                         Text(
-                            text = "Участок: ${task.boardTargetSiteLabel}",
+                            text = "Приоритет: ${task.taskPriority.titleRu}",
                             style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White
+                            fontWeight = FontWeight.ExtraBold,
+                            color = prioColor,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Text(
+                            text = ReportDocumentGenerator.formatEpochDay(task.dueDateEpochDay) +
+                                " (${task.formattedTimeLabel()})",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                         )
                     }
                 }
 
-                Surface(
-                    color = prioColor.copy(alpha = 0.14f),
-                    shape = RoundedCornerShape(8.dp)
-                ) {
-                    Text(
-                        text = "Приоритет: ${task.taskPriority.titleRu}",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = prioColor,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
-                }
-
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    shape = RoundedCornerShape(8.dp)
-                ) {
-                    Text(
-                        text = ReportDocumentGenerator.formatEpochDay(task.dueDateEpochDay) +
-                            " (${task.formattedTimeLabel()})",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
+                if (currentUser.role.isAdminOrHead) {
+                    IconButton(
+                        onClick = onAdminDeleteTask,
+                        modifier = Modifier
+                            .size(34.dp)
+                            .testTag("admin_delete_board_task_icon_${task.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.DeleteOutline,
+                            contentDescription = "Удалить задание с Доски",
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
             }
 
@@ -601,6 +662,29 @@ private fun TaskBoardItemCard(
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
                             color = Color(0xFF0284C7)
+                        )
+                    }
+
+                    OutlinedButton(
+                        onClick = onAdminDeleteTask,
+                        border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.75f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 42.dp)
+                            .testTag("admin_delete_board_task_${task.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.DeleteOutline,
+                            contentDescription = "Удалить задание с Доски заданий",
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Удалить задание с доски",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.error
                         )
                     }
                 }

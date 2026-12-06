@@ -516,30 +516,32 @@ fun MainFeatureScreen(
                             }
                         }
 
-                        val openDefectsCount = remember(defectJournal) {
-                            defectJournal.count { entry ->
-                                entry.status == com.example.data.model.EquipmentDefectStatus.OPEN
+                        if (currentTab == MainNavDestination.TODAY) {
+                            val openDefectsCount = remember(defectJournal) {
+                                defectJournal.count { entry ->
+                                    entry.status == com.example.data.model.EquipmentDefectStatus.OPEN
+                                }
                             }
-                        }
-                        IconButton(
-                            onClick = { showDefectJournalDialog = true },
-                            modifier = Modifier.testTag("top_defect_journal_button")
-                        ) {
-                            if (openDefectsCount > 0) {
-                                BadgedBox(
-                                    badge = { Badge { Text(openDefectsCount.toString()) } }
-                                ) {
+                            IconButton(
+                                onClick = { showDefectJournalDialog = true },
+                                modifier = Modifier.testTag("top_defect_journal_button")
+                            ) {
+                                if (openDefectsCount > 0) {
+                                    BadgedBox(
+                                        badge = { Badge { Text(openDefectsCount.toString()) } }
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Handyman,
+                                            contentDescription = "Журнал дефектов и ЗИП ($openDefectsCount)",
+                                            tint = Color(0xFFEA580C)
+                                        )
+                                    }
+                                } else {
                                     Icon(
                                         imageVector = Icons.Default.Handyman,
-                                        contentDescription = "Журнал дефектов и ЗИП ($openDefectsCount)",
-                                        tint = Color(0xFFEA580C)
+                                        contentDescription = "Журнал дефектов и ЗИП"
                                     )
                                 }
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Default.Handyman,
-                                    contentDescription = "Журнал дефектов и ЗИП"
-                                )
                             }
                         }
 

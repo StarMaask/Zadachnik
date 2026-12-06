@@ -28,10 +28,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -195,23 +197,36 @@ fun BeforeAfterPhotoComparisonDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
-        Surface(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(12.dp)
-                .testTag("before_after_comparison_dialog"),
-            shape = RoundedCornerShape(22.dp),
-            color = Color(0xFF0F172A),
-            contentColor = Color.White
+                .systemBarsPadding()
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(horizontal = 12.dp, vertical = 24.dp),
+            contentAlignment = Alignment.Center
         ) {
-            Column(
+            Surface(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                    .fillMaxWidth()
+                    .widthIn(max = 560.dp)
+                    .fillMaxHeight(0.86f)
+                    .testTag("before_after_comparison_dialog"),
+                shape = RoundedCornerShape(22.dp),
+                color = Color(0xFF0F172A),
+                contentColor = Color.White
             ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                 // Header
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -674,6 +689,7 @@ fun BeforeAfterPhotoComparisonDialog(
         }
     }
 }
+}
 
 /**
  * Полоса миниатюр фотографий дефекта или задания с кнопкой полноэкранного просмотра (зум, панорамирование, сохранение).
@@ -1042,8 +1058,9 @@ fun QuickReportDefectDialog(
             modifier = Modifier
                 .fillMaxSize()
                 .systemBarsPadding()
+                .navigationBarsPadding()
                 .imePadding()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
+                .padding(horizontal = 12.dp, vertical = 24.dp),
             contentAlignment = Alignment.Center
         ) {
             Surface(
@@ -1052,13 +1069,15 @@ fun QuickReportDefectDialog(
                 tonalElevation = 6.dp,
                 modifier = Modifier
                     .fillMaxWidth()
+                    .widthIn(max = 560.dp)
+                    .fillMaxHeight(0.86f)
                     .testTag("quick_report_defect_dialog")
             ) {
                 Column(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                        .fillMaxSize()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     // Фиксированная шапка диалога
                     Row(
@@ -1089,7 +1108,10 @@ fun QuickReportDefectDialog(
                                 )
                             }
                         }
-                        IconButton(onClick = onDismiss) {
+                        IconButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.size(36.dp)
+                        ) {
                             Icon(imageVector = Icons.Default.Close, contentDescription = "Закрыть")
                         }
                     }
@@ -1098,9 +1120,9 @@ fun QuickReportDefectDialog(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .weight(1f, fill = false)
+                            .weight(1f)
                             .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         OutlinedTextField(
                             value = equipmentNode,
@@ -1445,7 +1467,7 @@ fun QuickReportDefectDialog(
 
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
-                    // Закреплённая панель кнопок (всегда видна над экранной клавиатурой)
+                    // Закреплённая панель кнопок (всегда внутри карточки и выше системной панели телефона)
                     Column(
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier.fillMaxWidth()
@@ -1469,16 +1491,24 @@ fun QuickReportDefectDialog(
                             },
                             enabled = defectTitle.isNotBlank() && equipmentNode.isNotBlank() && !isProcessingPhoto,
                             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0284C7)),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 46.dp)
+                                .heightIn(min = 42.dp)
                                 .testTag("save_defect_and_plan_tomorrow_button")
                         ) {
-                            Icon(imageVector = Icons.Default.Assignment, contentDescription = null)
+                            Icon(
+                                imageVector = Icons.Default.Assignment,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = "Отправить на Доску заданий ($selectedService)",
-                                fontWeight = FontWeight.Bold
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
 
@@ -1500,14 +1530,24 @@ fun QuickReportDefectDialog(
                                 }
                             },
                             enabled = defectTitle.isNotBlank() && equipmentNode.isNotBlank() && !isProcessingPhoto,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 42.dp)
+                                .heightIn(min = 40.dp)
                                 .testTag("save_defect_to_journal_button")
                         ) {
-                            Icon(imageVector = Icons.Default.Add, contentDescription = null)
+                            Icon(
+                                imageVector = Icons.Default.Add,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Только записать в Журнал дефектов")
+                            Text(
+                                text = "Только записать в Журнал дефектов",
+                                style = MaterialTheme.typography.labelLarge,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }
@@ -1586,191 +1626,209 @@ fun EquipmentDefectJournalDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
-        Surface(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(12.dp)
-                .testTag("equipment_defect_journal_dialog"),
-            shape = RoundedCornerShape(22.dp),
-            color = MaterialTheme.colorScheme.surface
+                .systemBarsPadding()
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(horizontal = 12.dp, vertical = 24.dp),
+            contentAlignment = Alignment.Center
         ) {
-            Column(
+            Surface(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                    .fillMaxWidth()
+                    .widthIn(max = 560.dp)
+                    .fillMaxHeight(0.86f)
+                    .testTag("equipment_defect_journal_dialog"),
+                shape = RoundedCornerShape(22.dp),
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 6.dp
             ) {
-                // Header
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Surface(
-                            color = Color(0xFFFFF7ED),
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, Color(0xFFFDBA74))
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Build,
-                                contentDescription = null,
-                                tint = Color(0xFFEA580C),
-                                modifier = Modifier.padding(10.dp)
-                            )
-                        }
-                        Column {
-                            Text(
-                                text = "Журнал дефектов и ЗИП",
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.ExtraBold
-                            )
-                            Text(
-                                text = "Открыто: $openCount • На доске: $onBoardCount • В плане: $inPlanCount • Устранено: $resolvedCount",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                    IconButton(
-                        onClick = onDismiss,
-                        modifier = Modifier.testTag("close_defect_journal_button")
-                    ) {
-                        Icon(imageVector = Icons.Default.Close, contentDescription = "Закрыть")
-                    }
-                }
-
-                // Top action button: add new defect
-                Button(
-                    onClick = onCreateDefectClick,
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEA580C)),
+                Column(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag("add_new_defect_button")
+                        .fillMaxSize()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(imageVector = Icons.Default.Add, contentDescription = null)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "Зафиксировать новый дефект (с фотофиксацией)",
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-
-                // Target assignee selector for Admin/Head direct scheduling into work plan
-                if (currentUser.role.isAdminOrHead && employees.isNotEmpty()) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
+                    // Header
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Surface(
+                                color = Color(0xFFFFF7ED),
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, Color(0xFFFDBA74))
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Build,
+                                    contentDescription = null,
+                                    tint = Color(0xFFEA580C),
+                                    modifier = Modifier
+                                        .padding(7.dp)
+                                        .size(18.dp)
+                                )
+                            }
+                            Column {
+                                Text(
+                                    text = "Журнал дефектов и ЗИП",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                                Text(
+                                    text = "Открыто: $openCount • На доске: $onBoardCount • В плане: $inPlanCount • Устранено: $resolvedCount",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = onDismiss,
+                            modifier = Modifier
+                                .size(36.dp)
+                                .testTag("close_defect_journal_button")
+                        ) {
+                            Icon(imageVector = Icons.Default.Close, contentDescription = "Закрыть")
+                        }
+                    }
+
+                    // Top action button: add new defect
+                    Button(
+                        onClick = onCreateDefectClick,
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEA580C)),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 42.dp)
+                            .testTag("add_new_defect_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Add,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Зафиксировать новый дефект (с фото)",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    // Target assignee selector for Admin/Head direct scheduling into work plan (compact single row)
+                    if (currentUser.role.isAdminOrHead && employees.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Text(
-                                text = "Исполнитель при прямом назначении Администратором в план работ:",
+                                text = "В план:",
                                 style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                employees.forEachIndexed { idx, emp ->
-                                    FilterChip(
-                                        selected = idx == selectedAssigneeIndex,
-                                        onClick = { selectedAssigneeIndex = idx },
-                                        label = {
-                                            Text(
-                                                text = "${emp.shortName} (${emp.role.titleRu})",
-                                                style = MaterialTheme.typography.labelSmall
-                                            )
-                                        }
-                                    )
-                                }
+                            employees.forEachIndexed { idx, emp ->
+                                FilterChip(
+                                    selected = idx == selectedAssigneeIndex,
+                                    onClick = { selectedAssigneeIndex = idx },
+                                    label = {
+                                        Text(
+                                            text = "${emp.shortName} (${emp.role.titleRu})",
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                    }
+                                )
                             }
                         }
                     }
-                }
 
-                // Status & Service filter chips (only actual configured sections if > 1)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    FilterChip(
-                        selected = selectedStatusFilter == null,
-                        onClick = { selectedStatusFilter = null },
-                        label = { Text("Все (${defects.size})") }
-                    )
-                    EquipmentDefectStatus.entries.forEach { st ->
+                    // Status & Service filter chips (only actual configured sections if > 1)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         FilterChip(
-                            selected = selectedStatusFilter == st,
-                            onClick = { selectedStatusFilter = st },
-                            label = { Text(st.titleRu) }
+                            selected = selectedStatusFilter == null,
+                            onClick = { selectedStatusFilter = null },
+                            label = { Text("Все (${defects.size})") }
                         )
-                    }
-                    if (currentUser.role.isAdminOrHead && configuredServices.size > 1) {
-                        (listOf("ВСЕ") + configuredServices).forEach { srv ->
+                        EquipmentDefectStatus.entries.forEach { st ->
                             FilterChip(
-                                selected = selectedServiceFilter == srv,
-                                onClick = { selectedServiceFilter = srv },
-                                label = { Text(if (srv == "ВСЕ") "Все участки" else srv) }
+                                selected = selectedStatusFilter == st,
+                                onClick = { selectedStatusFilter = st },
+                                label = { Text(st.titleRu) }
                             )
                         }
+                        if (currentUser.role.isAdminOrHead && configuredServices.size > 1) {
+                            (listOf("ВСЕ") + configuredServices).forEach { srv ->
+                                FilterChip(
+                                    selected = selectedServiceFilter == srv,
+                                    onClick = { selectedServiceFilter = srv },
+                                    label = { Text(if (srv == "ВСЕ") "Все участки" else srv) }
+                                )
+                            }
+                        }
                     }
-                }
 
-                if (filteredDefects.isEmpty()) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.padding(24.dp)
+                    if (filteredDefects.isEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Build,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
-                                modifier = Modifier.size(44.dp)
-                            )
-                            Text(
-                                text = "В журнале нет зафиксированных дефектов",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = "Нажмите кнопку «Зафиксировать новый дефект (с фотофиксацией)» выше, чтобы добавить замечание по оборудованию и отправить его на Доску заданий участка.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.padding(24.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Build,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                                    modifier = Modifier.size(44.dp)
+                                )
+                                Text(
+                                    text = "В журнале нет зафиксированных дефектов",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "Нажмите кнопку «Зафиксировать новый дефект» выше, чтобы добавить замечание по оборудованию и отправить его на Доску заданий участка.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
-                    }
-                } else {
-                    // Defect cards list
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
+                    } else {
+                        // Defect cards list
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f),
+                            contentPadding = PaddingValues(bottom = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
                         items(filteredDefects, key = { it.id }) { defect ->
                             val statusColor = when (defect.status) {
                                 EquipmentDefectStatus.OPEN -> Color(0xFFDC2626)
@@ -2056,6 +2114,7 @@ fun EquipmentDefectJournalDialog(
                             }
                         }
                     }
+                }
                 }
             }
         }

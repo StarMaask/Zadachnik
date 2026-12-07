@@ -3007,12 +3007,14 @@ class ExampleUnitTest {
     @Test
     fun `defect photo capture task board routing employee self claim and admin plan assignment work`() {
         val today = CorporateSeedData.BASE_EPOCH_DAY
+        val todayFullDate = com.example.domain.reporting.ReportDocumentGenerator.formatEpochDay(today)
+        val todayShortDate = todayFullDate.take(5)
         val photo1 = com.example.data.model.PhotoReportItem(
             id = "def_ph_1",
             uriString = "file:///tmp/defect_photo_1.jpg#b64=QUJDREVGRw==",
             authorId = "emp_worker_1",
             authorName = "Волков А.С.",
-            capturedAtText = "05.12 09:15",
+            capturedAtText = "$todayShortDate 09:15",
             gpsCoords = "ШУ-3 • УЭСАиТМ",
             comment = "[ДО] Ослабление клеммного ряда X2"
         ).encode()
@@ -3021,7 +3023,7 @@ class ExampleUnitTest {
             uriString = "file:///tmp/defect_photo_2.jpg#b64=SElKS0xNTg==",
             authorId = "emp_worker_1",
             authorName = "Волков А.С.",
-            capturedAtText = "05.12 09:16",
+            capturedAtText = "$todayShortDate 09:16",
             gpsCoords = "ШУ-3 • УЭСАиТМ",
             comment = "[ДО] Повреждение бирки кабеля"
         ).encode()
@@ -3041,7 +3043,7 @@ class ExampleUnitTest {
             reportedEpochDay = today,
             photoUri = "file:///tmp/defect_photo_1.jpg#b64=QUJDREVGRw==",
             photoItems = listOf(photo1, photo2),
-            createdAtText = "05.12 09:16"
+            createdAtText = "$todayShortDate 09:16"
         )
 
         // 1. Defect decodes all attached photos for full-screen viewer
@@ -3131,6 +3133,13 @@ class ExampleUnitTest {
         assertFalse(boardTask.isAvailableOnBoardForEmployee(empOtherSection, allEmps))
         assertTrue(boardTask.isAvailableOnBoardForEmployee(empAdmin, allEmps))
 
+        // 4b. Deleting a Task Board item is restricted to Admin/Head (even creator Worker/ITR cannot delete from board)
+        val empCreatorWorker = empUesaitm.copy(id = "emp_worker_1")
+        val empItr = empUesaitm.copy(id = "emp_itr_u1", role = CorporateRole.ITR)
+        assertTrue(boardTask.canBeDeletedBy(empAdmin))
+        assertFalse(boardTask.canBeDeletedBy(empCreatorWorker))
+        assertFalse(boardTask.canBeDeletedBy(empItr))
+
         // 5. Claiming from board removes board tag, assigns employee, and transitions to IN_PROGRESS
         val claimedTask = boardTask
             .withoutTaskBoardTag()
@@ -3172,7 +3181,7 @@ class ExampleUnitTest {
             uriString = "/tmp/defect_after_1.jpg",
             authorId = empUesaitm.id,
             authorName = empUesaitm.fullName,
-            capturedAtText = "05.12.2026 15:40",
+            capturedAtText = "$todayFullDate 15:40",
             gpsCoords = "ЛПДС \"Быково\"",
             comment = com.example.data.model.PhotoReportItem.formatCommentWithStage(
                 rawComment = "Датчик ПД-100П заменён, герметичность восстановлена",

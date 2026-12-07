@@ -1571,8 +1571,12 @@ data class TaskDocument(
 
     /**
      * Удалить задачу имеет право её создатель или Администратор (все права).
+     * Задания на «Доске заданий» может удалять только Администратор (или Руководитель).
      */
     fun canBeDeletedBy(employee: CorporateEmployee): Boolean {
+        if (isTaskBoardItem) {
+            return employee.role.isAdminOrHead
+        }
         return employee.role == CorporateRole.ADMIN || isCreatedBy(employee)
     }
 
